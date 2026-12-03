@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-office — Unified productivity suite & style integration.
 //!
 //! Provides multi-format document modeling (ODF, OOXML, PDF), suite backend dispatch
 //! (LibreOffice, OnlyOffice, CraftOffice, GenOffice), document metadata extraction,
 //! and style preset coordination.
 //!
-//! Inspired by Omarchy's seamless office document preview, Hyprland's window styling,
+//! SigmaOS-native component's seamless office document preview, Hyprland's window styling,
 //! and Catppuccin Mocha's document palette.
 //!
 //! Principles: format detection by magic / extension, pure `std`, zero `unsafe`.
