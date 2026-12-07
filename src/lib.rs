@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,16 +26,22 @@ pub enum OfficeError {
     BackendNotAvailable(String),
     InvalidMetadata(String),
     EmptyDocument,
+    Io(String),
 }
 
 impl fmt::Display for OfficeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedFormat(ext) => write!(f, "unsupported office document format: '{ext}'"),
+            Self::UnsupportedFormat(ext) => {
+                write!(f, "unsupported office document format: '{ext}'")
+            }
             Self::DocumentNotFound(p) => write!(f, "document file not found: '{p}'"),
-            Self::BackendNotAvailable(b) => write!(f, "productivity suite backend '{b}' is not available"),
+            Self::BackendNotAvailable(b) => {
+                write!(f, "productivity suite backend '{b}' is not available")
+            }
             Self::InvalidMetadata(m) => write!(f, "invalid document metadata: {m}"),
             Self::EmptyDocument => write!(f, "document contains no pages or content"),
+            Self::Io(m) => write!(f, "io error: {m}"),
         }
     }
 }
@@ -43,7 +50,7 @@ impl std::error::Error for OfficeError {}
 
 // ── Document Kinds and Formats ───────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DocumentKind {
     TextDocument,
     Spreadsheet,
@@ -52,7 +59,7 @@ pub enum DocumentKind {
     PortableDocument,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OfficeBackend {
     LibreOffice,
     OnlyOffice,
@@ -60,7 +67,7 @@ pub enum OfficeBackend {
     GenOfficeAi,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentMetadata {
     pub title: String,
     pub author: String,
@@ -71,9 +78,17 @@ pub struct DocumentMetadata {
 }
 
 impl DocumentMetadata {
-    pub fn new(path: impl AsRef<Path>, title: impl Into<String>, author: impl Into<String>) -> Result<Self, OfficeError> {
+    pub fn new(
+        path: impl AsRef<Path>,
+        title: impl Into<String>,
+        author: impl Into<String>,
+    ) -> Result<Self, OfficeError> {
         let p = path.as_ref();
-        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         let kind = match ext.as_str() {
             "odt" | "docx" | "doc" | "rtf" | "txt" => DocumentKind::TextDocument,
             "ods" | "xlsx" | "xls" | "csv" => DocumentKind::Spreadsheet,
@@ -104,7 +119,7 @@ impl DocumentMetadata {
 
 // ── Suite Coordinator ────────────────────────────────────────────────────────
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct OfficeSuiteManager {
     preferred_backend: HashMap<DocumentKind, OfficeBackend>,
     recent_documents: Vec<DocumentMetadata>,
@@ -113,11 +128,16 @@ pub struct OfficeSuiteManager {
 impl OfficeSuiteManager {
     pub fn new() -> Self {
         let mut m = Self::default();
-        m.preferred_backend.insert(DocumentKind::TextDocument, OfficeBackend::LibreOffice);
-        m.preferred_backend.insert(DocumentKind::Spreadsheet, OfficeBackend::LibreOffice);
-        m.preferred_backend.insert(DocumentKind::Presentation, OfficeBackend::OnlyOffice);
-        m.preferred_backend.insert(DocumentKind::Drawing, OfficeBackend::CraftOffice);
-        m.preferred_backend.insert(DocumentKind::PortableDocument, OfficeBackend::GenOfficeAi);
+        m.preferred_backend
+            .insert(DocumentKind::TextDocument, OfficeBackend::LibreOffice);
+        m.preferred_backend
+            .insert(DocumentKind::Spreadsheet, OfficeBackend::LibreOffice);
+        m.preferred_backend
+            .insert(DocumentKind::Presentation, OfficeBackend::OnlyOffice);
+        m.preferred_backend
+            .insert(DocumentKind::Drawing, OfficeBackend::CraftOffice);
+        m.preferred_backend
+            .insert(DocumentKind::PortableDocument, OfficeBackend::GenOfficeAi);
         m
     }
 
@@ -126,7 +146,10 @@ impl OfficeSuiteManager {
     }
 
     pub fn backend_for(&self, kind: DocumentKind) -> OfficeBackend {
-        self.preferred_backend.get(&kind).copied().unwrap_or(OfficeBackend::LibreOffice)
+        self.preferred_backend
+            .get(&kind)
+            .copied()
+            .unwrap_or(OfficeBackend::LibreOffice)
     }
 
     pub fn open_document(&mut self, doc: DocumentMetadata) -> OfficeBackend {
@@ -137,6 +160,38 @@ impl OfficeSuiteManager {
 
     pub fn recent_count(&self) -> usize {
         self.recent_documents.len()
+    }
+
+    /// Recent documents, newest last.
+    pub fn recent_documents(&self) -> &[DocumentMetadata] {
+        &self.recent_documents
+    }
+
+    /// Clear the recent-documents list.
+    pub fn clear_recents(&mut self) {
+        self.recent_documents.clear();
+    }
+
+    /// Persist manager state (backend prefs + recents) as JSON.
+    pub fn save_to(&self, path: impl AsRef<Path>) -> Result<(), OfficeError> {
+        let data =
+            serde_json::to_string_pretty(self).map_err(|e| OfficeError::Io(e.to_string()))?;
+        std::fs::write(path, data).map_err(|e| OfficeError::Io(e.to_string()))
+    }
+
+    /// Load persisted manager state.
+    pub fn load_from(path: impl AsRef<Path>) -> Result<Self, OfficeError> {
+        let data = std::fs::read_to_string(path).map_err(|e| OfficeError::Io(e.to_string()))?;
+        serde_json::from_str(&data).map_err(|e| OfficeError::Io(e.to_string()))
+    }
+
+    /// Detect document kind from a real file path; errors if unsupported.
+    pub fn detect_file(&self, path: impl AsRef<Path>) -> Result<DocumentKind, OfficeError> {
+        let p = path.as_ref();
+        if !p.exists() {
+            return Err(OfficeError::DocumentNotFound(p.display().to_string()));
+        }
+        DocumentMetadata::new(p, "", "").map(|d| d.kind)
     }
 }
 
@@ -217,6 +272,9 @@ mod tests {
         // Arrange
         let err = OfficeError::UnsupportedFormat("exe".into());
         // Act & Assert
-        assert_eq!(format!("{err}"), "unsupported office document format: 'exe'");
+        assert_eq!(
+            format!("{err}"),
+            "unsupported office document format: 'exe'"
+        );
     }
 }
