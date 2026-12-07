@@ -1,16 +1,38 @@
 /**
  * SigmaOS Math Web (MathCraft).
- * Inspired by: LibreOffice Math, KaTeX, MathJax, GeoGebra formula editor.
  * Features: categorised symbol palette, formula templates, LaTeX→Unicode,
  *           MathML generation, clipboard copy, history (last 10 formulas).
  */
 class MathWeb {
-  constructor(inputElement, previewElement) {
+  constructor(inputElement, previewElement, storage = window.storageEngine) {
     this.input = inputElement;
     this.preview = previewElement;
-    this._history = JSON.parse(localStorage.getItem('sigma_math_history') || '[]');
+    this.storage = storage;
+    this._savePromise = null;
+    try {
+      const savedHistory = JSON.parse(localStorage.getItem('sigma_math_history') || '[]');
+      this._history = Array.isArray(savedHistory) ? savedHistory.filter(item => typeof item === 'string').slice(0, 10) : [];
+    } catch (_) {
+      this._history = [];
+    }
     this.setupListeners();
     this.render();
+  }
+
+  async init() {
+    if (!this.storage) return;
+    try {
+      const savedHistory = await this.storage.getSetting('mathHistory');
+      if (Array.isArray(savedHistory)) {
+        this._history = savedHistory.filter(item => typeof item === 'string').slice(0, 10);
+      } else if (this._history.length) {
+        await this.storage.setSetting('mathHistory', this._history);
+      }
+      try { localStorage.removeItem('sigma_math_history'); } catch (_) {}
+      this._renderHistory();
+    } catch (error) {
+      console.error('Math history load failed:', error);
+    }
   }
 
   setupListeners() {
@@ -31,7 +53,6 @@ class MathWeb {
     this.render();
   }
 
-  // --- Templates (inspired by LibreOffice Math template gallery) ---
   insertTemplate(name) {
     const templates = {
       fraction:    '\\frac{a}{b}',
@@ -52,7 +73,6 @@ class MathWeb {
     if (templates[name]) this.insertSymbol(templates[name]);
   }
 
-  // --- Dynamic Matrix Generator (LibreOffice Math / LaTeX inspired) ---
   generateMatrix(rows = 3, cols = 3, env = 'pmatrix') {
     let rowsArr = [];
     for (let r = 0; r < rows; r++) {
@@ -66,7 +86,6 @@ class MathWeb {
     this.insertSymbol(snippet);
   }
 
-  // --- Academic Equation Numbering (LibreOffice Math / IEEE inspired) ---
   insertNumberedEquation(number = 1) {
     const cur = this.input ? this.input.value : '';
     this.input.value = `${cur.trim()} \\tag{${number}}`;
@@ -211,7 +230,16 @@ class MathWeb {
   // --- History ---
   _addToHistory(latex) {
     this._history = [latex, ...this._history.filter(f => f !== latex)].slice(0, 10);
-    localStorage.setItem('sigma_math_history', JSON.stringify(this._history));
+    if (this.storage) {
+      const savePromise = this.storage.setSetting('mathHistory', this._history);
+      this._savePromise = savePromise;
+      savePromise.catch(error => {
+        console.error('Math history save failed:', error);
+        window.sigmaApp?.showNotification('Formula history could not be saved', 'info');
+      }).finally(() => {
+        if (this._savePromise === savePromise) this._savePromise = null;
+      });
+    }
     this._renderHistory();
   }
 

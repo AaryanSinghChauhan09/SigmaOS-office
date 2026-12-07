@@ -1,10 +1,19 @@
-# SigmaOS-office
+# SigmaOS Office
 
-Unified productivity suite & style integration (OpenOffice, LibreOffice, GenOffice, OnlyOffice, CraftOffice)
+An offline-first productivity workspace with document, spreadsheet, presentation, drawing, database, CRM, calendar, and task tools. Workspace records and preferences are stored in the browser; the installable web app shell is cached for offline use. Full-workspace backup and restore is available from the workspace menu, including password-encrypted backups.
 
-- **Category:** Creative
-- **Engine:** office_style
-- **Language:** Rust
+## Included tools
+
+- Writer for rich text and Markdown, with `.odt` and `.docx` import/export for common text, headings, lists, links, and tables.
+- Calc for multi-sheet spreadsheets, CSV, `.ods`, and `.xlsx` import/export with values and common formulas, including aggregate calculations across mixed ranges and cell arguments.
+- Impress for slide decks, HTML slideshow export, and `.odp`/`.pptx` import/export for editable text and solid backgrounds.
+- Draw for vector drawings; Data for local relational tables and SQL, which restores the latest saved database at startup; plus CRM, calendar with `.ics`, and task board tools. CRM follow-ups can be created as tracked tasks.
+
+Office interchange is a best-effort conversion: advanced page layout, images, charts, macros, comments, animations, and other unsupported features may be omitted. Keep the native workspace format when those details matter.
+
+CSV exports escape formula-like text so values imported from external files are not executed as spreadsheet formulas when opened in common spreadsheet applications.
+
+Workspace backups include saved documents, snapshots, application preferences, and Math formula history. Restore replaces the current local workspace atomically.
 
 ## Build & Test
 
@@ -13,4 +22,4 @@ cargo build
 cargo test
 ```
 
-Part of the SigmaOS multi-repository component ecosystem.
+Part of the SigmaOS component ecosystem.

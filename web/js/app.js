@@ -1,6 +1,5 @@
 /**
  * SigmaOS Office Shell Application Controller.
- * Inspired by: OnlyOffice portal shell, LibreOffice Start Center, Collabora Online.
  * Features: command palette (Ctrl+K), toast notifications, theme toggle (dark/light),
  *           keyboard shortcut help modal (?), auto-detected file-type open,
  *           multi-format export, print support, IndexedDB recent docs.
@@ -20,6 +19,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (window.storageEngine) {
     await window.storageEngine.init();
     refreshDocumentList();
+    try {
+      const savedTheme = await window.storageEngine.getSetting('theme');
+      if (savedTheme === 'dark' || savedTheme === 'light') document.body.dataset.theme = savedTheme;
+    } catch (error) {
+      console.error('Theme preference load failed:', error);
+    }
   }
 
   // 3. Network status indicator
@@ -55,7 +60,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('math-latex-input'),
     document.getElementById('math-preview')
   );
+  await window.mathApp.init();
   window.baseApp    = new BaseWeb(document.getElementById('base-container'));
+  await window.baseApp.init();
+  window.crmApp     = new CRMWeb(document.getElementById('crm-root'), window.storageEngine);
+  await window.crmApp.init();
+  window.calendarApp = new CalendarWeb(document.getElementById('calendar-root'), window.storageEngine);
+  await window.calendarApp.init();
+  window.tasksApp = new TasksWeb(document.getElementById('tasks-root'), window.storageEngine);
+  await window.tasksApp.init();
+
+  const flushPendingSaves = () => {
+    const pending = [];
+    [window.writerApp, window.calcApp, window.impressApp, window.drawApp, window.baseApp, window.crmApp, window.calendarApp, window.tasksApp]
+      .forEach(engine => {
+        if (engine?._saveTimer) pending.push(engine.triggerAutoSave(true));
+      });
+    if (window.mathApp?._savePromise) pending.push(window.mathApp._savePromise);
+    return Promise.all(pending);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingSaves();
+  });
+  window.addEventListener('pagehide', flushPendingSaves);
 
   // 5. Tab Switching
   const tabs   = document.querySelectorAll('.nav-tab');
@@ -73,11 +100,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const requestedApp = new URLSearchParams(window.location.search).get('app');
   const requestedPanels = {
     writer: 'panel-writer', calc: 'panel-calc', impress: 'panel-impress',
-    draw: 'panel-draw', base: 'panel-base'
+    draw: 'panel-draw', base: 'panel-base', crm: 'panel-crm', calendar: 'panel-calendar', tasks: 'panel-tasks'
   };
   if (requestedPanels[requestedApp]) switchTab(requestedPanels[requestedApp]);
 
-  // 6. Toast notifications (OnlyOffice-inspired)
   window.sigmaApp = {
     showNotification(message, type = 'info') {
       const container = document.getElementById('toast-container');
@@ -97,11 +123,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 7. Theme toggle (dark ↔ light)
   const themeBtn = document.getElementById('btn-theme-toggle');
   if (themeBtn) {
-    let isDark = true;
+    let isDark = document.body.dataset.theme !== 'light';
+    themeBtn.textContent = isDark ? '🌙' : '☀️';
     themeBtn.addEventListener('click', () => {
       isDark = !isDark;
       document.body.dataset.theme = isDark ? 'dark' : 'light';
       themeBtn.textContent = isDark ? '🌙' : '☀️';
+      window.storageEngine?.setSetting('theme', isDark ? 'dark' : 'light').catch(error => {
+        console.error('Theme preference save failed:', error);
+        window.sigmaApp.showNotification('Theme preference could not be saved', 'info');
+      });
       window.sigmaApp.showNotification(isDark ? 'Dark theme' : 'Light theme', 'info');
     });
   }
@@ -135,7 +166,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     { label: 'Base – Form View',        action: () => { switchTab('panel-base'); window.baseApp.setViewMode('form'); } },
     { label: 'Base – SQL Console',      action: () => { switchTab('panel-base'); window.baseApp.setViewMode('sql'); } },
     { label: 'Base – Add Record',       action: () => { switchTab('panel-base'); window.baseApp.insertRow(); } },
-    { label: 'Workspace – Full Backup', action: () => backupWorkspace() },
+    { label: 'Workspace – Encrypted Backup', action: () => backupWorkspace() },
+    { label: 'Workspace – Readable JSON Backup', action: () => backupWorkspacePlain() },
     { label: 'Open Documents',          action: () => switchTab('panel-storage') },
     { label: 'Print Writer Document',   action: () => window.writerApp.print() },
     { label: 'Export Writer HTML',      action: () => { const h = window.writerApp.toHTML(); window.storageEngine.saveFileToDisk(h, 'document.html', 'text/html'); } },
@@ -146,6 +178,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     { label: 'Redo (Draw)',             action: () => window.drawApp.redo() },
     { label: 'Find & Replace (Writer)', action: () => window.writerApp.toggleFindReplace() },
     { label: 'Add Sheet (Calc)',        action: () => window.calcApp.addSheet() },
+    { label: 'Open CRM Pipeline',       action: () => switchTab('panel-crm') },
+    { label: 'Open Calendar',           action: () => switchTab('panel-calendar') },
+    { label: 'Open Tasks',              action: () => switchTab('panel-tasks') },
     { label: 'Copy Math Formula',       action: () => window.mathApp.copyToClipboard() },
     { label: 'Keyboard Shortcuts Help', action: showShortcutHelp },
     { label: 'Toggle Dark/Light Theme', action: () => themeBtn && themeBtn.click() },
@@ -221,6 +256,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.sigmaApp.showNotification('Exported as HTML', 'success');
   });
 
+  document.getElementById('btn-export-writer-docx')?.addEventListener('click', async () => {
+    try {
+      const file = DOCXAdapter.write(window.writerApp.editor.innerHTML, window.writerApp.title);
+      const safeTitle = (window.writerApp.title || 'document').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(file, `${safeTitle}.docx`, DOCXAdapter.MIME);
+      if (saved) window.sigmaApp.showNotification('DOCX exported; images, comments, change tracking, and advanced layout are omitted', 'info');
+    } catch (error) {
+      console.error('DOCX export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export DOCX document', 'info');
+    }
+  });
+
+  document.getElementById('btn-export-writer-odt')?.addEventListener('click', async () => {
+    try {
+      const result = ODTAdapter.write(window.writerApp.editor.innerHTML, window.writerApp.title);
+      const safeTitle = (window.writerApp.title || 'document').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(result.blob, `${safeTitle}.odt`, ODTAdapter.MIME);
+      if (saved) {
+        const omissions = result.omissions.length ? `; omitted ${result.omissions.join(', ')}` : '';
+        window.sigmaApp.showNotification(`ODT exported${omissions}`, 'info');
+      }
+    } catch (error) {
+      console.error('ODT export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export OpenDocument text', 'info');
+    }
+  });
+
   document.getElementById('btn-print-writer')?.addEventListener('click', () => window.writerApp.print());
 
   document.getElementById('btn-writer-find-replace')?.addEventListener('click', () => window.writerApp.toggleFindReplace());
@@ -266,6 +328,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.sigmaApp.showNotification('Exported as CSV', 'success');
   });
 
+  document.getElementById('btn-export-calc-xlsx')?.addEventListener('click', async () => {
+    try {
+      const workbook = XLSXAdapter.write(window.calcApp.sheets, window.calcApp.title);
+      const safeTitle = (window.calcApp.title || 'spreadsheet').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(workbook, `${safeTitle}.xlsx`, XLSXAdapter.MIME);
+      if (saved) window.sigmaApp.showNotification('XLSX workbook exported', 'success');
+    } catch (error) {
+      console.error('XLSX export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export XLSX workbook', 'info');
+    }
+  });
+
+  document.getElementById('btn-export-calc-ods')?.addEventListener('click', async () => {
+    try {
+      const result = ODSAdapter.write(window.calcApp.sheets, window.calcApp.title);
+      const safeTitle = (window.calcApp.title || 'spreadsheet').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(result.blob, `${safeTitle}.ods`, ODSAdapter.MIME);
+      if (saved) window.sigmaApp.showNotification(`ODS exported; omitted ${result.omissions.join(', ')}`, 'info');
+    } catch (error) {
+      console.error('ODS export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export OpenDocument spreadsheet', 'info');
+    }
+  });
+
   document.getElementById('btn-export-calc-gcf')?.addEventListener('click', () => {
     window.storageEngine.saveFileToDisk(window.calcApp.toGridCraftJSON(), 'sheet.gcf', 'application/json');
     window.sigmaApp.showNotification('Saved as .gcf', 'success');
@@ -274,6 +360,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-export-impress-dcf')?.addEventListener('click', () => {
     window.storageEngine.saveFileToDisk(window.impressApp.toDeckCraftJSON(), 'presentation.dcf', 'application/json');
     window.sigmaApp.showNotification('Saved as .dcf', 'success');
+  });
+
+  document.getElementById('btn-export-impress-pptx')?.addEventListener('click', async () => {
+    try {
+      const deck = { slides: window.impressApp.slides };
+      const file = PPTXAdapter.write(deck);
+      const safeTitle = (window.impressApp.title || 'presentation').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(file, `${safeTitle}.pptx`, PPTXAdapter.MIME);
+      if (saved) window.sigmaApp.showNotification('PPTX exported; images, charts, notes, animations, and advanced layout are omitted', 'info');
+    } catch (error) {
+      console.error('PPTX export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export presentation', 'info');
+    }
+  });
+
+  document.getElementById('btn-export-impress-odp')?.addEventListener('click', async () => {
+    try {
+      const result = ODPAdapter.write({ title: window.impressApp.title, slides: window.impressApp.slides });
+      const safeTitle = (window.impressApp.title || 'presentation').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+      const saved = await window.storageEngine.saveFileToDisk(result.blob, `${safeTitle}.odp`, ODPAdapter.MIME);
+      if (saved) window.sigmaApp.showNotification(`ODP exported; omitted ${result.omissions.join(', ')}`, 'info');
+    } catch (error) {
+      console.error('ODP export failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Could not export OpenDocument presentation', 'info');
+    }
   });
 
   document.getElementById('btn-export-impress-html')?.addEventListener('click', () => {
@@ -326,17 +437,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!sourceFile || typeof sourceFile.name !== 'string') return false;
     let content;
     try {
-      content = typeof sourceFile.content === 'string' ? sourceFile.content : await sourceFile.text();
+      if (/\.(?:xlsx|docx|pptx|odt|ods|odp)$/i.test(sourceFile.name)) {
+        const input = sourceFile.content ?? await sourceFile.arrayBuffer();
+        content = input instanceof Uint8Array ? input : new Uint8Array(input);
+      } else {
+        content = typeof sourceFile.content === 'string' ? sourceFile.content : await sourceFile.text();
+      }
     } catch (_) {
       window.sigmaApp.showNotification('Could not read the selected file', 'info');
       return false;
     }
-    if (content.length > 25_000_000) {
+    if ((typeof content === 'string' ? content.length : content.byteLength) > 25_000_000) {
       window.sigmaApp.showNotification('File is too large to open in the offline editor', 'info');
       return false;
     }
     const file = { name: sourceFile.name, content };
     const name = file.name.toLowerCase();
+    if (name.endsWith('.sosbackup')) {
+      await restoreWorkspace(file);
+      return true;
+    }
     if (name.endsWith('.wcf')) {
       let documentData;
       try { documentData = JSON.parse(file.content); } catch (_) {
@@ -370,7 +490,93 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       switchTab('panel-writer');
     }
-    else if (name.endsWith('.csv'))  { window.calcApp.fromCSV(file.content); switchTab('panel-calc'); }
+    else if (name.endsWith('.docx')) {
+      try {
+        const imported = await DOCXAdapter.read(file.content, file.name.replace(/\.docx$/i, ''));
+        if (!window.writerApp.loadDocumentObject({ title: imported.title, htmlContent: imported.html })) {
+          throw new Error('Converted document exceeds Writer content limits');
+        }
+        switchTab('panel-writer');
+        const details = imported.omissions.length ? `; conversion omits ${imported.omissions.join(', ')}` : '';
+        window.sigmaApp.showNotification(`DOCX opened${details}`, 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open DOCX document', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.odt')) {
+      try {
+        const imported = await ODTAdapter.read(file.content, file.name.replace(/\.odt$/i, ''));
+        if (!window.writerApp.loadDocumentObject({ title: imported.title, htmlContent: imported.html })) {
+          throw new Error('Converted document exceeds the Writer content limit');
+        }
+        switchTab('panel-writer');
+        window.sigmaApp.showNotification(`ODT opened; conversion omits ${imported.omissions.join(', ')}`, 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open OpenDocument text', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.pptx')) {
+      try {
+        const deck = await PPTXAdapter.read(file.content, file.name.replace(/\.pptx$/i, ''));
+        if (!window.impressApp.loadDocumentObject(deck)) throw new Error('Presentation exceeds the supported slide limits');
+        switchTab('panel-impress');
+        window.sigmaApp.showNotification(`PPTX opened; conversion omits ${deck.omissions.join(', ')}`, 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open PPTX presentation', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.odp')) {
+      try {
+        const deck = await ODPAdapter.read(file.content, file.name.replace(/\.odp$/i, ''));
+        if (!window.impressApp.loadDocumentObject(deck)) throw new Error('ODP exceeds the supported slide limits');
+        switchTab('panel-impress');
+        window.sigmaApp.showNotification(`ODP opened; conversion omits ${deck.omissions.join(', ')}`, 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open OpenDocument presentation', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.xlsx')) {
+      try {
+        const workbook = await XLSXAdapter.read(file.content, file.name.replace(/\.xlsx$/i, ''));
+        if (!window.calcApp.loadDocumentObject(workbook)) throw new Error('Workbook dimensions or sheet names are outside the supported grid limits');
+        window.calcApp.title = workbook.title;
+        switchTab('panel-calc');
+        window.sigmaApp.showNotification('Workbook opened; unsupported formulas show errors, and styles, charts, and macros are omitted', 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open XLSX workbook', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.ods')) {
+      try {
+        const workbook = await ODSAdapter.read(file.content, file.name.replace(/\.ods$/i, ''));
+        if (!window.calcApp.loadDocumentObject(workbook)) throw new Error('ODS exceeds the supported sheet, cell, or dimension limits');
+        window.calcApp.title = workbook.title;
+        switchTab('panel-calc');
+        window.sigmaApp.showNotification(`ODS opened; conversion omits ${workbook.omissions.join(', ')}`, 'info');
+        return true;
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not open OpenDocument spreadsheet', 'info');
+        return;
+      }
+    }
+    else if (name.endsWith('.csv')) {
+      if (!window.calcApp.fromCSV(file.content)) {
+        window.sigmaApp.showNotification('CSV exceeds the supported spreadsheet grid limits or is malformed', 'info');
+        return;
+      }
+      window.calcApp.title = file.name.replace(/\.csv$/i, '').slice(0, 1000) || 'Imported Spreadsheet';
+      switchTab('panel-calc');
+    }
     else if (name.endsWith('.gcf'))  {
       let sheet;
       try { sheet = JSON.parse(file.content); } catch (_) {
@@ -411,6 +617,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (window.drawApp.title === 'Untitled Drawing') window.drawApp.title = file.name;
       switchTab('panel-draw');
     }
+    else if (name.endsWith('.ics')) {
+      try {
+        const imported = window.calendarApp._parseICS(file.content);
+        if (!imported.length) throw new Error('No supported calendar events were found');
+        const ids = new Set(window.calendarApp.events.map(event => event.id));
+        const additions = imported.slice(0, Math.max(0, 5000 - window.calendarApp.events.length));
+        for (const event of additions) {
+          if (ids.has(event.id)) event.id = `event_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          ids.add(event.id);
+          window.calendarApp.events.push(event);
+        }
+        if (additions.length) {
+          window.calendarApp.selectedDate = window.calendarApp._dateKey(additions[0].start);
+          const firstDate = new Date(additions[0].start);
+          window.calendarApp.visibleMonth = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1);
+        }
+        window.calendarApp.render();
+        window.calendarApp.triggerAutoSave();
+        switchTab('panel-calendar');
+        window.sigmaApp.showNotification(`Imported ${additions.length} calendar events`, 'success');
+      } catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not import calendar file', 'info');
+        return;
+      }
+    }
     else if (name.endsWith('.dbcf')) {
       if (!window.baseApp.loadDataCraftJSON(file.content)) {
         window.sigmaApp.showNotification('Invalid DataCraft file', 'info');
@@ -442,6 +673,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (handles.length === 0) return;
       try {
         const file = await handles[0].getFile();
+        if (file.name.toLowerCase().endsWith('.sosbackup')) {
+          await restoreWorkspace(file);
+          return;
+        }
         await openOfficeFile(file);
         if (handles.length > 1) {
           window.sigmaApp.showNotification(`Opened ${file.name}; open additional files one at a time`, 'info');
@@ -543,27 +778,152 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // Workspace Backup & Restore
-  async function backupWorkspace() {
-    if (!window.storageEngine) return;
-    const bundle = await window.storageEngine.exportWorkspaceBundle();
-    window.storageEngine.saveFileToDisk(bundle, 'sigmaos-workspace-backup.json', 'application/json');
-    window.sigmaApp.showNotification('Workspace backup exported', 'success');
+  function requestWorkspacePassphrase(mode) {
+    const dialog = document.getElementById('workspace-password-dialog');
+    const form = dialog?.querySelector('form');
+    if (!dialog || !form || typeof dialog.showModal !== 'function') {
+      return Promise.reject(new Error('Secure passphrase entry is unavailable in this browser'));
+    }
+    const creating = mode === 'create';
+    const passphrase = form.elements.passphrase;
+    const confirmation = form.elements.confirmPassphrase;
+    const confirmLabel = dialog.querySelector('[data-password-confirm-label]');
+    form.reset();
+    dialog.returnValue = '';
+    dialog.querySelector('[data-password-title]').textContent = creating ? 'Encrypt workspace backup' : 'Unlock workspace backup';
+    dialog.querySelector('[data-password-description]').textContent = creating
+      ? 'Use a long passphrase and keep it safe. SigmaOS cannot recover it if you forget it.'
+      : 'Enter the passphrase that was used to create this backup.';
+    dialog.querySelector('[data-password-error]').textContent = '';
+    confirmLabel.hidden = !creating;
+    passphrase.minLength = creating ? 12 : 1;
+    passphrase.autocomplete = creating ? 'new-password' : 'current-password';
+    confirmation.required = creating;
+    confirmation.minLength = 12;
+    confirmation.autocomplete = 'new-password';
+
+    return new Promise((resolve, reject) => {
+      const submit = event => {
+        if (event.submitter?.value !== 'accept' || !creating) return;
+        if ([...passphrase.value].length < 12) {
+          event.preventDefault();
+          dialog.querySelector('[data-password-error]').textContent = 'Use at least 12 characters.';
+          passphrase.focus();
+        } else if (passphrase.value !== confirmation.value) {
+          event.preventDefault();
+          dialog.querySelector('[data-password-error]').textContent = 'The passphrases do not match.';
+          confirmation.focus();
+        }
+      };
+      const close = () => {
+        form.removeEventListener('submit', submit);
+        const accepted = dialog.returnValue === 'accept';
+        const value = accepted ? passphrase.value : null;
+        form.reset();
+        resolve(value);
+      };
+      form.addEventListener('submit', submit);
+      dialog.addEventListener('close', close, { once: true });
+      try {
+        dialog.showModal();
+        passphrase.focus();
+      } catch (error) {
+        form.removeEventListener('submit', submit);
+        dialog.removeEventListener('close', close);
+        reject(error);
+      }
+    });
   }
 
-  async function restoreWorkspace() {
+  async function backupWorkspace() {
     if (!window.storageEngine) return;
-    const file = await window.storageEngine.pickAndOpenFile();
+    try {
+      const passphrase = await requestWorkspacePassphrase('create');
+      if (!passphrase) return;
+      await flushPendingSaves();
+      const encrypted = await window.storageEngine.encryptWorkspaceBundle(passphrase);
+      const saved = await window.storageEngine.saveFileToDisk(
+        encrypted, 'sigmaos-workspace-backup.sosbackup', 'application/vnd.sigmaos.workspace-backup+json'
+      );
+      if (saved) window.sigmaApp.showNotification('Encrypted workspace backup exported', 'success');
+    } catch (error) {
+      console.error('Workspace backup failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Encrypted workspace backup could not be created', 'info');
+    }
+  }
+
+  async function backupWorkspacePlain() {
+    if (!window.storageEngine) return;
+    try {
+      await flushPendingSaves();
+      const bundle = await window.storageEngine.exportWorkspaceBundle();
+      const saved = await window.storageEngine.saveFileToDisk(bundle, 'sigmaos-workspace-backup.json', 'application/json');
+      if (saved) window.sigmaApp.showNotification('Readable JSON workspace backup exported', 'success');
+    } catch (error) {
+      console.error('Workspace backup failed:', error);
+      window.sigmaApp.showNotification(error.message || 'Workspace backup could not be created', 'info');
+    }
+  }
+
+  async function restoreWorkspace(sourceFile = null) {
+    if (!window.storageEngine) return;
+    const file = sourceFile || await window.storageEngine.pickAndOpenFile([{
+      description: 'Workspace Backups',
+      accept: {
+        'application/json': ['.json'],
+        'application/vnd.sigmaos.workspace-backup+json': ['.sosbackup']
+      }
+    }]);
     if (!file) return;
-    const ok = await window.storageEngine.importWorkspaceBundle(file.content);
+    let backupContent;
+    try {
+      if (typeof file.size === 'number' && file.size > 100_000_000) throw new Error('Workspace backup exceeds the 100 MB import limit');
+      backupContent = typeof file.content === 'string' ? file.content : await file.text();
+    } catch (error) {
+      window.sigmaApp.showNotification(error.message || 'Could not read workspace backup', 'info');
+      return;
+    }
+    const encrypted = window.storageEngine.inspectEncryptedWorkspaceBundle(backupContent);
+    let inspection;
+    if (encrypted.encrypted) {
+      if (!encrypted.valid) {
+        window.sigmaApp.showNotification(encrypted.reason || 'Encrypted workspace backup is malformed', 'info');
+        return;
+      }
+      let passphrase;
+      try { passphrase = await requestWorkspacePassphrase('restore'); }
+      catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Secure passphrase entry is unavailable', 'info');
+        return;
+      }
+      if (!passphrase) return;
+      try { inspection = await window.storageEngine.decryptWorkspaceBundle(encrypted.envelope, passphrase); }
+      catch (error) {
+        window.sigmaApp.showNotification(error.message || 'Could not decrypt workspace backup', 'info');
+        return;
+      }
+    } else {
+      inspection = window.storageEngine.inspectWorkspaceBundle(backupContent);
+    }
+    if (!inspection.valid) {
+      window.sigmaApp.showNotification(inspection.reason, 'info');
+      return;
+    }
+    const settingCount = inspection.bundle.settings?.length || 0;
+    const confirmMessage = `Restore ${inspection.documentCount} documents, ${inspection.revisionCount} snapshots, and ${settingCount} preferences? This replaces all workspace data currently stored by SigmaOS Office on this device.`;
+    if (!window.confirm(confirmMessage)) return;
+    await flushPendingSaves();
+    const ok = await window.storageEngine.importWorkspaceBundle(inspection.bundle);
     if (ok) {
-      window.sigmaApp.showNotification('Workspace restored successfully!', 'success');
-      refreshDocumentList();
+      window.sigmaApp.showNotification('Workspace restored. Reloading…', 'success');
+      window.setTimeout(() => window.location.reload(), 250);
     } else {
       window.sigmaApp.showNotification('Failed to restore workspace', 'info');
     }
   }
 
   document.getElementById('btn-backup-workspace')?.addEventListener('click', backupWorkspace);
+  document.getElementById('btn-backup-workspace-plain')?.addEventListener('click', backupWorkspacePlain);
   document.getElementById('btn-restore-workspace')?.addEventListener('click', restoreWorkspace);
 
   // 12. Documents panel
@@ -585,7 +945,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const typeCell = document.createElement('td');
       const typeTag = document.createElement('span');
-      const documentType = ['writer', 'calc', 'impress', 'draw', 'base'].includes(doc.type) ? doc.type : 'doc';
+      const documentType = ['writer', 'calc', 'impress', 'draw', 'base', 'crm', 'calendar', 'tasks'].includes(doc.type) ? doc.type : 'doc';
       typeTag.className = `type-tag ${documentType}`;
       typeTag.textContent = documentType.toUpperCase();
       typeCell.appendChild(typeTag);
@@ -614,7 +974,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  function openDoc(doc) {
+  async function openDoc(doc) {
     if (doc.type === 'writer')  {
       if (!window.writerApp.loadDocumentObject(doc)) {
         window.sigmaApp.showNotification('Could not open document', 'info');
@@ -646,6 +1006,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       switchTab('panel-base');
+    } else if (doc.type === 'crm') {
+      if (doc.id !== window.crmApp.docId) {
+        window.sigmaApp.showNotification('Unknown CRM workspace', 'info');
+        return;
+      }
+      switchTab('panel-crm');
+    } else if (doc.type === 'calendar') {
+      if (doc.id !== window.calendarApp.docId) {
+        window.sigmaApp.showNotification('Unknown calendar workspace', 'info');
+        return;
+      }
+      await window.calendarApp.init();
+      switchTab('panel-calendar');
+    } else if (doc.type === 'tasks') {
+      if (doc.id !== window.tasksApp.docId) {
+        window.sigmaApp.showNotification('Unknown task workspace', 'info');
+        return;
+      }
+      await window.tasksApp.init();
+      switchTab('panel-tasks');
     }
     window.sigmaApp.showNotification('Opened: ' + (doc.title || 'Untitled'), 'success');
   }

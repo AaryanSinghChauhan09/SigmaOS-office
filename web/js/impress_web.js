@@ -1,6 +1,5 @@
 /**
  * SigmaOS Impress Web (DeckCraft).
- * Inspired by: LibreOffice Impress, OnlyOffice Presentation, Deckset, Reveal.js.
  * Features: slide backgrounds, gradients, layouts, duplicate/move slides,
  *           transitions (fade/slide/zoom), text/image element insertion,
  *           HTML export, keyboard navigation (F5, Escape, arrow keys).
@@ -45,7 +44,6 @@ class ImpressWeb {
     });
   }
 
-  // --- Master Slide Themes (LibreOffice Impress / Google Slides inspired) ---
   applyMasterTheme(themeName = 'executive-dark', applyToAll = true) {
     const themes = {
       'executive-dark': { bg: '#0f172a', textColor: '#ffffff', gradient: 'linear-gradient(135deg, #0f172a, #1e293b)' },
@@ -67,7 +65,6 @@ class ImpressWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Applied '${themeName}' master theme`, 'success');
   }
 
-  // --- Presentation Rehearsal Coach (MS PowerPoint Rehearse inspired) ---
   startRehearsal() {
     const timings = [];
     let current = this.activeSlideIdx;
@@ -122,7 +119,6 @@ class ImpressWeb {
     render();
   }
 
-  // --- Slide background & theme (LibreOffice Impress Master Page-inspired) ---
   setSlideBackground(index, color) {
     if (!this.slides[index]) return;
     this.slides[index].bg = this._slideColor(color, '#1e3a5f');
@@ -243,7 +239,6 @@ class ImpressWeb {
     this.triggerAutoSave();
   }
 
-  // --- Slide Layout Presets (LibreOffice / Google Slides inspired) ---
   applyLayout(slideIndex, layoutType = 'content') {
     const idx = slideIndex !== undefined ? slideIndex : this.activeSlideIdx;
     const s = this.slides[idx];
@@ -300,7 +295,6 @@ class ImpressWeb {
     this.triggerAutoSave();
   }
 
-  // --- Presentation mode (Reveal.js-inspired transitions) ---
   startPresentation() {
     const overlay = document.createElement('div');
     overlay.className = 'presentation-fullscreen';
@@ -365,7 +359,6 @@ class ImpressWeb {
     render();
   }
 
-  // --- Presenter Console / Dual Screen Mode (LibreOffice Presenter Console-inspired) ---
   startPresenterMode() {
     const overlay = document.createElement('div');
     overlay.className = 'presenter-console-overlay';
@@ -445,7 +438,6 @@ class ImpressWeb {
     render();
   }
 
-  // --- HTML export (Reveal.js-compatible) ---
   exportToHTML() {
     const slidesHtml = this.slides.map((s, i) => {
       const bgStyle = this._backgroundStyle(s);
@@ -598,7 +590,6 @@ show();
       /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(value);
   }
 
-  // --- Slide Animation Builder (PowerPoint / LibreOffice Impress Animation Pane inspired) ---
   addSlideAnimation(slideIdx, elementId, animType = 'fade-in', delay = 0) {
     const slide = this.slides[slideIdx];
     if (!slide) return;
@@ -661,7 +652,6 @@ show();
       </div>`);
   }
 
-  // --- Outline View (PowerPoint / LibreOffice Impress Outline Mode inspired) ---
   showOutlineView() {
     const lines = this.slides.map((s, i) =>
       `Slide ${i+1}: ${s.title || '(no title)'}\n  ${(s.content || '').split('\n').map(l => '  ' + l).join('\n')}`
@@ -704,7 +694,6 @@ show();
     window.sigmaApp && window.sigmaApp.showNotification('Outline applied to presentation', 'success');
   }
 
-  // --- Summary Slide Generator (PowerPoint AI Summary inspired) ---
   generateSummarySlide() {
     const summaryLines = this.slides.map((s, i) =>
       `• Slide ${i + 1}: ${(s.title || '').slice(0, 50)}`
@@ -746,10 +735,12 @@ show();
     window.sigmaApp && window.sigmaApp.showNotification(`QR element for "${qrText.slice(0,30)}" added to slide`, 'info');
   }
 
-  triggerAutoSave() {
+  triggerAutoSave(immediate = false) {
     if (this._saveTimer) clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(async () => {
-      if (window.storageEngine) {
+    this._saveTimer = null;
+    const save = async () => {
+      if (!window.storageEngine) return false;
+      try {
         await window.storageEngine.saveDocument({
           id: this.docId,
           type: 'impress',
@@ -757,7 +748,17 @@ show();
           slides: this.slides,
           updatedAt: Date.now()
         });
+        return true;
+      } catch (error) {
+        console.error('Impress save failed:', error);
+        window.sigmaApp && window.sigmaApp.showNotification('Impress could not save locally', 'info');
+        return false;
       }
+    };
+    if (immediate) return save();
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      void save();
     }, 1500);
   }
 }

@@ -1,6 +1,6 @@
 // SigmaOS Office service worker: keep the local app shell available offline.
 const CACHE_PREFIX = 'sigma-office-';
-const CACHE_NAME = 'sigma-office-v2.8.0';
+const CACHE_NAME = 'sigma-office-v3.15.0';
 const OFFLINE_DOCUMENT = './index.html';
 
 const ASSETS_TO_CACHE = [
@@ -11,12 +11,22 @@ const ASSETS_TO_CACHE = [
   './icons/icon-192.svg',
   './icons/icon-512.svg',
   './js/storage_engine.js',
+  './js/csv_utils.js',
+  './js/xlsx_adapter.js',
+  './js/ods_adapter.js',
+  './js/pptx_adapter.js',
+  './js/odp_adapter.js',
+  './js/odt_adapter.js',
+  './js/docx_adapter.js',
   './js/writer_web.js',
   './js/calc_web.js',
   './js/impress_web.js',
   './js/draw_web.js',
   './js/math_web.js',
   './js/base_web.js',
+  './js/crm_web.js',
+  './js/calendar_web.js',
+  './js/tasks_web.js',
   './js/app.js'
 ];
 

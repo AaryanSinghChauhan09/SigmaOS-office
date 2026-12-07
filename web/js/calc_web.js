@@ -1,6 +1,5 @@
 /**
  * SigmaOS Calc Web (GridCraft).
- * Inspired by: LibreOffice Calc, EtherCalc, OnlyOffice Sheets, Gnumeric.
  * Fully offline reactive spreadsheet with multi-sheet tabs, 35+ functions,
  * fill-down, sort, cell formatting, keyboard navigation, and CSV import.
  */
@@ -15,7 +14,6 @@ class CalcWeb {
     this.docId = 'sheet_' + Date.now();
     this.title = 'Untitled Spreadsheet';
 
-    // Multi-sheet support (EtherCalc-inspired)
     this.sheets = { Sheet1: {} };    // sheetName -> cells map
     this.activeSheet = 'Sheet1';
     this.cellFormats = {};           // coord -> {bold, italic, underline, fmt}
@@ -47,7 +45,6 @@ class CalcWeb {
     return [parseInt(m[2]), col - 1]; // [rowNum, colIdx]
   }
 
-  // --- Multi-sheet management (EtherCalc-inspired) ---
   addSheet(name) {
     const sheetName = name || `Sheet${Object.keys(this.sheets).length + 1}`;
     if (!this.sheets[sheetName]) this.sheets[sheetName] = {};
@@ -212,7 +209,6 @@ class CalcWeb {
     return c.value !== undefined ? c.value : (c.raw || '');
   }
 
-  // --- Cell formatting (OnlyOffice-inspired) ---
   setCellFormat(coord, format) {
     if (!this.cellFormats[coord]) this.cellFormats[coord] = {};
     Object.assign(this.cellFormats[coord], format);
@@ -226,7 +222,6 @@ class CalcWeb {
     }
   }
 
-  // --- Fill Down (EtherCalc-inspired) ---
   fillDown(startCoord, endCoord) {
     const s = this.parseCoord(startCoord);
     const e = this.parseCoord(endCoord);
@@ -241,7 +236,6 @@ class CalcWeb {
     this.recalculateAll();
   }
 
-  // --- Sort range (Gnumeric-inspired) ---
   sortRange(startCoord, endCoord, colIndex = 0, ascending = true) {
     const s = this.parseCoord(startCoord);
     const e = this.parseCoord(endCoord);
@@ -310,7 +304,6 @@ class CalcWeb {
     this.triggerAutoSave();
   }
 
-  // --- Formula engine (35+ functions inspired by LibreOffice Calc / Gnumeric) ---
   evalFormula(formula) {
     const f = formula.trim();
 
@@ -334,42 +327,59 @@ class CalcWeb {
       const fn = m[1].toUpperCase();
       const argStr = m[2].trim();
 
-      // Range functions
-      if (argStr.includes(':')) {
-        const parts = this._splitArgs(argStr);
-        const rangeArg = argStr.slice(0, parts[0] !== -1 ? parts[0] : argStr.length).trim();
-        if (rangeArg.includes(':')) {
-          const [start, end] = rangeArg.split(':');
-          const vals = this.getRangeValues(start.trim(), end.trim()).filter(v => typeof v === 'number');
-          const allVals = this.getRangeValues(start.trim(), end.trim());
-          if (fn === 'SUM')     return vals.reduce((a, b) => a + b, 0);
-          if (fn === 'AVERAGE') return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-          if (fn === 'MIN')     return vals.length ? Math.min(...vals) : 0;
-          if (fn === 'MAX')     return vals.length ? Math.max(...vals) : 0;
-          if (fn === 'COUNT')   return vals.length;
-          if (fn === 'COUNTA')  return allVals.filter(v => v !== '' && v !== undefined && v !== null).length;
-          if (fn === 'STDEV') {
-            if (vals.length < 2) return 0;
-            const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-            return Math.sqrt(vals.map(v => (v - mean) ** 2).reduce((a, b) => a + b, 0) / (vals.length - 1));
-          }
-          if (fn === 'MEDIAN') {
-            const sorted = [...vals].sort((a, b) => a - b);
-            const mid = Math.floor(sorted.length / 2);
-            return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-          }
-          if (fn === 'MODE') {
-            const freq = {}; let maxF = 0; let modeVal = vals[0];
-            vals.forEach(v => { freq[v] = (freq[v] || 0) + 1; if (freq[v] > maxF) { maxF = freq[v]; modeVal = v; } });
-            return modeVal;
-          }
-          if (fn === 'PRODUCT') return vals.reduce((a, b) => a * b, 1);
-        }
-      }
-
       // Multi-arg functions
       const args = this._splitArgs(argStr);
       const argList = this._extractArgs(argStr, args);
+
+      // Aggregate functions accept any mix of ranges and individual values.
+      if (['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'STDEV', 'MEDIAN', 'MODE', 'PRODUCT'].includes(fn)) {
+        const values = [];
+        let nonEmptyCount = 0;
+        for (const arg of argList) {
+          if (arg.includes(':')) {
+            const [start, end] = arg.split(':');
+            const rangeValues = this.getRangeValues(start.trim(), end.trim());
+            nonEmptyCount += rangeValues.filter(value => value !== '' && value !== undefined && value !== null).length;
+            for (const value of rangeValues) {
+              if (typeof value === 'number' && Number.isFinite(value)) values.push(value);
+            }
+          } else {
+            const value = this.evalFormula(arg);
+            if (value !== '' && value !== undefined && value !== null) nonEmptyCount++;
+            const number = typeof value === 'number' ? value : Number(value);
+            if (Number.isFinite(number) && value !== '') values.push(number);
+          }
+        }
+        if (fn === 'COUNT') return values.length;
+        if (fn === 'COUNTA') return nonEmptyCount;
+        if (fn === 'SUM') return values.reduce((total, value) => total + value, 0);
+        if (fn === 'PRODUCT') return values.reduce((total, value) => total * value, 1);
+        if (fn === 'MIN') return values.length ? Math.min(...values) : 0;
+        if (fn === 'MAX') return values.length ? Math.max(...values) : 0;
+        if (fn === 'AVERAGE') return values.length ? values.reduce((total, value) => total + value, 0) / values.length : 0;
+        if (fn === 'STDEV') {
+          if (values.length < 2) return 0;
+          const mean = values.reduce((total, value) => total + value, 0) / values.length;
+          return Math.sqrt(values.reduce((total, value) => total + (value - mean) ** 2, 0) / (values.length - 1));
+        }
+        if (fn === 'MEDIAN') {
+          if (!values.length) return 0;
+          const sorted = [...values].sort((a, b) => a - b);
+          const middle = Math.floor(sorted.length / 2);
+          return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+        }
+        if (fn === 'MODE') {
+          if (!values.length) return '#N/A';
+          const frequencies = new Map();
+          let mode = values[0], maxFrequency = 0;
+          for (const value of values) {
+            const frequency = (frequencies.get(value) || 0) + 1;
+            frequencies.set(value, frequency);
+            if (frequency > maxFrequency) { mode = value; maxFrequency = frequency; }
+          }
+          return maxFrequency > 1 ? mode : '#N/A';
+        }
+      }
 
       if (fn === 'IF' && argList.length === 3) {
         const cond = this.evalExpr(argList[0]);
@@ -463,7 +473,6 @@ class CalcWeb {
         return 0;
       }
 
-      // Lookup & Reference Functions (LibreOffice / Excel parity)
       if (fn === 'VLOOKUP' && argList.length >= 3) {
         const lookupVal = String(this.evalExpr(argList[0])).toLowerCase();
         const rangeStr = argList[1].trim();
@@ -560,41 +569,6 @@ class CalcWeb {
       if (fn === 'DEC2BIN') return (Number(this.evalExpr(argList[0])) >>> 0).toString(2);
       if (fn === 'HEX2DEC') return parseInt(String(this.evalExpr(argList[0])), 16);
       if (fn === 'DEC2HEX') return (Number(this.evalExpr(argList[0])) >>> 0).toString(16).toUpperCase();
-
-      // Statistical & Financial Functions (LibreOffice / Gnumeric Parity)
-      if (fn === 'MEDIAN' && argList.length > 0) {
-        let vals = [];
-        argList.forEach(a => {
-          if (a.includes(':')) {
-            const [s, e] = a.split(':');
-            vals.push(...this.getRangeValues(s.trim(), e.trim()).filter(v => typeof v === 'number' && !isNaN(v)));
-          } else {
-            const v = Number(this.evalExpr(a));
-            if (!isNaN(v)) vals.push(v);
-          }
-        });
-        if (vals.length === 0) return 0;
-        vals.sort((a, b) => a - b);
-        const mid = Math.floor(vals.length / 2);
-        return vals.length % 2 !== 0 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
-      }
-
-      if (fn === 'STDEV' && argList.length > 0) {
-        let vals = [];
-        argList.forEach(a => {
-          if (a.includes(':')) {
-            const [s, e] = a.split(':');
-            vals.push(...this.getRangeValues(s.trim(), e.trim()).filter(v => typeof v === 'number' && !isNaN(v)));
-          } else {
-            const v = Number(this.evalExpr(a));
-            if (!isNaN(v)) vals.push(v);
-          }
-        });
-        if (vals.length <= 1) return 0;
-        const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
-        const variance = vals.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (vals.length - 1);
-        return Math.sqrt(variance);
-      }
 
       if (fn === 'CONCATENATE' || fn === 'CONCAT') {
         return argList.map(a => {
@@ -869,7 +843,6 @@ class CalcWeb {
     return values;
   }
 
-  // --- Pivot Table Engine (Excel / LibreOffice Calc Parity) ---
   generatePivotTable(rangeStr = 'A1:C10', rowColOffset = 0, valColOffset = 2, aggFunc = 'SUM') {
     if (!rangeStr.includes(':')) return null;
     const [start, end] = rangeStr.split(':');
@@ -1000,7 +973,6 @@ class CalcWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Range sorted ${ascending ? 'A-Z' : 'Z-A'}`, 'success');
   }
 
-  // --- Inline Sparklines (Google Sheets / Excel inspired) ---
   generateInlineSparkline(data, type = 'line') {
     if (!data || data.length === 0) return '';
     const w = 90, h = 18, pad = 2;
@@ -1029,7 +1001,6 @@ class CalcWeb {
     }
   }
 
-  // --- Text to Columns Wizard (Excel / LibreOffice Calc inspired) ---
   textToColumns(sourceColIdx = 0, delimiter = ',') {
     let splitCount = 0;
     for (let r = 1; r <= this.numRows; r++) {
@@ -1049,7 +1020,6 @@ class CalcWeb {
     return splitCount;
   }
 
-  // --- Goal Seek Solver (Excel / OpenOffice Calc inspired) ---
   goalSeek(targetCoord, targetVal, variableCoord, maxIter = 40, tolerance = 0.001) {
     const target = parseFloat(targetVal);
     let x0 = parseFloat(this.getCellValue(variableCoord)) || 0;
@@ -1083,7 +1053,6 @@ class CalcWeb {
     return x1;
   }
 
-  // --- Data Validation with In-Cell Dropdown (Google Sheets / Excel inspired) ---
   setDataValidation(coord, optionsList = ['Approved', 'Pending', 'Rejected']) {
     this.dataValidations[coord.toUpperCase()] = optionsList;
     const td = this.table.querySelector(`td[data-coord="${coord.toUpperCase()}"]`);
@@ -1101,8 +1070,7 @@ class CalcWeb {
     for (let r = 1; r <= this.numRows; r++) {
       const row = [];
       for (let c = 0; c < this.numCols; c++) {
-        const v = String(this.getCellValue(`${this.colName(c)}${r}`));
-        row.push(`"${v.replace(/"/g, '""')}"`);
+        row.push(window.CSVUtils.escapeCell(this.getCellValue(`${this.colName(c)}${r}`)));
       }
       rows.push(row.join(','));
     }
@@ -1110,33 +1078,53 @@ class CalcWeb {
   }
 
   fromCSV(csvText) {
-    this.sheets[this.activeSheet] = {};
-    const parseCSVLine = (line) => {
-      const result = []; let inQuotes = false, current = '';
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-          if (inQuotes && line[i + 1] === '"') { current += '"'; i++; }
-          else inQuotes = !inQuotes;
-        } else if (ch === ',' && !inQuotes) {
-          result.push(current); current = '';
-        } else { current += ch; }
-      }
-      result.push(current);
-      return result;
-    };
-    const lines = csvText.split(/\r?\n/);
-    lines.forEach((line, r) => {
-      if (!line.trim()) return;
-      parseCSVLine(line).forEach((val, c) => {
+    if (typeof csvText !== 'string' || csvText.length > 25_000_000) return false;
+    const text = csvText.replace(/^\uFEFF/, '');
+    const parsedRows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length; i++) {
+      const character = text[i];
+      if (character === '"') {
+        if (inQuotes && text[i + 1] === '"') { field += '"'; i++; }
+        else if (inQuotes || field.length === 0) inQuotes = !inQuotes;
+        else field += character;
+      } else if (character === ',' && !inQuotes) {
+        row.push(field); field = '';
+      } else if ((character === '\n' || character === '\r') && !inQuotes) {
+        if (character === '\r' && text[i + 1] === '\n') i++;
+        row.push(field);
+        parsedRows.push(row);
+        row = []; field = '';
+        if (parsedRows.length > 10000) return false;
+      } else field += character;
+    }
+    if (inQuotes) return false;
+    row.push(field);
+    if (row.some(value => value !== '') || parsedRows.length === 0) parsedRows.push(row);
+    if (parsedRows.length > 10000) return false;
+    const maxCols = parsedRows.reduce((max, row) => Math.max(max, row.length), 15);
+    if (maxCols > 1000 || Math.max(30, parsedRows.length) * maxCols > 50000) return false;
+    this.sheets = { Sheet1: {} };
+    this.activeSheet = 'Sheet1';
+    this.cellFormats = {};
+    this.dataValidations = {};
+    this.numRows = Math.max(30, parsedRows.length);
+    this.numCols = maxCols;
+    parsedRows.forEach((row, r) => {
+      row.forEach((val, c) => {
         const clean = val.trim();
         if (clean) this.setCellRaw(`${this.colName(c)}${r + 1}`, clean);
       });
     });
+    this.renderGrid();
+    this._renderSheetTabs();
     this.recalculateAll();
+    this.triggerAutoSave();
+    return true;
   }
 
-  // --- Format export (OnlyOffice-inspired) ---
   toGridCraftJSON() {
     return JSON.stringify({
       format: 'SigmaOS.GridCraft',
@@ -1160,6 +1148,8 @@ class CalcWeb {
 
     const normalizedSheets = {};
     let totalCells = 0;
+    let maxRow = 30;
+    let maxColumn = 15;
     for (const [name, sourceCells] of entries) {
       if (!/^[A-Za-z][A-Za-z0-9 _-]{0,30}$/.test(name) || !sourceCells ||
           typeof sourceCells !== 'object' || Array.isArray(sourceCells)) return false;
@@ -1167,12 +1157,15 @@ class CalcWeb {
       for (const [coord, cell] of Object.entries(sourceCells)) {
         const parsed = this.parseCoord(coord.toUpperCase());
         if (!parsed || parsed[0] < 1 || parsed[0] > 10000 || parsed[1] < 0 || parsed[1] > 1000) continue;
+        maxRow = Math.max(maxRow, parsed[0]);
+        maxColumn = Math.max(maxColumn, parsed[1] + 1);
         if (++totalCells > 100000) return false;
         const rawValue = cell && typeof cell === 'object' ? (cell.raw ?? cell.value ?? '') : cell;
         cells[coord.toUpperCase()] = { raw: String(rawValue).slice(0, 10000) };
       }
       normalizedSheets[name] = cells;
     }
+    if (maxRow * maxColumn > 50000) return false;
 
     const activeSheet = Object.prototype.hasOwnProperty.call(normalizedSheets, data.activeSheet)
       ? data.activeSheet : Object.keys(normalizedSheets)[0];
@@ -1192,6 +1185,8 @@ class CalcWeb {
     }
 
     this.sheets = normalizedSheets;
+    this.numRows = maxRow;
+    this.numCols = maxColumn;
     this.activeSheet = activeSheet;
     this.cellFormats = cellFormats;
     this.dataValidations = {};
@@ -1216,7 +1211,6 @@ class CalcWeb {
     return JSON.stringify(wb, null, 2);
   }
 
-  // --- Freeze Panes (LibreOffice Calc / MS Excel inspired) ---
   setFreezePanes(rows = 1, cols = 1) {
     this._freezeRows = rows;
     this._freezeCols = cols;
@@ -1243,7 +1237,6 @@ class CalcWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Freeze panes removed', 'info');
   }
 
-  // --- AutoFill Handle (Google Sheets / Excel inspired) ---
   autoFill(startCoord, endCoord, direction = 'down') {
     const startCoordParsed = this.parseCoord(startCoord);
     if (!startCoordParsed) return;
@@ -1308,7 +1301,6 @@ class CalcWeb {
     });
   }
 
-  // --- Named Ranges (LibreOffice Calc / Excel Name Manager inspired) ---
   defineNamedRange(name, rangeStr) {
     if (!this._namedRanges) this._namedRanges = {};
     const clean = (name || '').trim().replace(/[^A-Za-z0-9_]/g, '');
@@ -1339,7 +1331,6 @@ class CalcWeb {
     this.defineNamedRange(name, range);
   }
 
-  // --- Cell Notes / Comments (Excel-style cell tooltip notes) ---
   addCellNote(coord, noteText = null) {
     const note = noteText || prompt(`Note for ${coord.toUpperCase()}:`);
     if (!note) return;
@@ -1364,7 +1355,6 @@ class CalcWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Note removed from ${coord.toUpperCase()}`, 'info');
   }
 
-  // --- Duplicate Row / Column (LibreOffice Calc inspired) ---
   duplicateRow(rowNum) {
     const srcRow = {};
     for (let c = 0; c < this.numCols; c++) {
@@ -1391,7 +1381,6 @@ class CalcWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Row ${rowNum} duplicated to row ${rowNum + 1}`, 'success');
   }
 
-  // --- Print Area & Page Setup (LibreOffice Calc Print Range inspired) ---
   setPrintArea(rangeStr) {
     this._printArea = rangeStr;
     window.sigmaApp && window.sigmaApp.showNotification(`Print area set: ${rangeStr}`, 'info');
@@ -1402,10 +1391,12 @@ class CalcWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Print area cleared', 'info');
   }
 
-  triggerAutoSave() {
+  triggerAutoSave(immediate = false) {
     if (this._saveTimer) clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(async () => {
-      if (window.storageEngine) {
+    this._saveTimer = null;
+    const save = async () => {
+      if (!window.storageEngine) return false;
+      try {
         await window.storageEngine.saveDocument({
           id: this.docId,
           type: 'calc',
@@ -1415,7 +1406,17 @@ class CalcWeb {
           cellFormats: this.cellFormats,
           updatedAt: Date.now()
         });
+        return true;
+      } catch (error) {
+        console.error('Calc save failed:', error);
+        window.sigmaApp && window.sigmaApp.showNotification('Calc could not save locally', 'info');
+        return false;
       }
+    };
+    if (immediate) return save();
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      void save();
     }, 1500);
   }
 }

@@ -1,39 +1,46 @@
 /**
- * SigmaOS Base Web (DataCraft / LibreOffice Base inspired).
  * Fully offline relational database, schema builder, SQL query engine & table viewer.
  * Principles: Zero Network Dependencies, Component Isolation, CQS, Safe Concurrency.
  */
 class BaseWeb {
   constructor(containerElement) {
     this.container = containerElement;
-    this.docId = 'db_' + Date.now();
+    this.docId = 'db_primary';
     this.title = 'Untitled Database';
     this.tables = {
-      users: {
-        name: 'users',
+      contacts: {
+        name: 'contacts',
         columns: [
           { name: 'id', type: 'INTEGER', primaryKey: true },
           { name: 'name', type: 'TEXT', primaryKey: false },
-          { name: 'role', type: 'TEXT', primaryKey: false },
-          { name: 'active', type: 'BOOLEAN', primaryKey: false }
+          { name: 'email', type: 'TEXT', primaryKey: false },
+          { name: 'company', type: 'TEXT', primaryKey: false }
         ],
-        rows: [
-          { id: 1, name: 'Alice Admin', role: 'DevOps', active: true },
-          { id: 2, name: 'Bob Engineer', role: 'Kernel Dev', active: true },
-          { id: 3, name: 'Charlie QA', role: 'Security', active: false }
-        ]
+        rows: []
       }
     };
-    this.activeTable = 'users';
+    this.activeTable = 'contacts';
     this.filterColumn = '';
     this.filterOp = '=';
     this.filterValue = '';
     this.viewMode = 'grid'; // 'grid' | 'form' | 'sql'
     this.activeRecordIndex = 0;
     this.queryResults = null;
-    this.sqlInputText = 'SELECT * FROM users WHERE active = true';
+    this.sqlInputText = 'SELECT * FROM contacts';
     this._saveTimer = null;
     this.render();
+  }
+
+  async init() {
+    if (!window.storageEngine) return;
+    try {
+      const savedDatabases = await window.storageEngine.listDocuments('base');
+      const saved = savedDatabases[0];
+      if (saved) this.loadDataCraftJSON(saved);
+    } catch (error) {
+      console.error('Base database load failed:', error);
+      window.sigmaApp?.showNotification('Database could not be loaded from this device', 'info');
+    }
   }
 
   // --- Table Operations ---
@@ -183,9 +190,9 @@ class BaseWeb {
   toCSV() {
     const table = this.tables[this.activeTable];
     if (!table) return '';
-    const headers = table.columns.map(c => `"${c.name}"`).join(',');
+    const headers = table.columns.map(c => window.CSVUtils.escapeCell(c.name)).join(',');
     const rows = table.rows.map(r => {
-      return table.columns.map(c => `"${String(r[c.name] || '').replace(/"/g, '""')}"`).join(',');
+      return table.columns.map(c => window.CSVUtils.escapeCell(r[c.name])).join(',');
     });
     return [headers, ...rows].join('\n');
   }
@@ -262,7 +269,6 @@ class BaseWeb {
     }
   }
 
-  // --- Table Relationships Manager (MS Access / LibreOffice Base Relationships inspired) ---
   defineRelationship(fromTable, fromCol, toTable, toCol, type = 'many-to-one') {
     if (!this._relationships) this._relationships = [];
     const rel = { id: 'rel_' + Date.now(), fromTable, fromCol, toTable, toCol, type };
@@ -334,7 +340,6 @@ class BaseWeb {
       </div>`);
   }
 
-  // --- Lookup / JOIN Query (MS Access Query Design / LibreOffice Base Query Wizard inspired) ---
   joinQuery(leftTable, rightTable, leftKey, rightKey, selectCols = null) {
     const lt = this.tables[leftTable];
     const rt = this.tables[rightTable];
@@ -382,7 +387,6 @@ class BaseWeb {
     this.joinQuery(left, right, leftKey, rightKey);
   }
 
-  // --- Form Builder (MS Access Form Design / Odoo View inspired) ---
   buildFormView(tableName = null) {
     const tn = tableName || this.activeTable;
     const table = this.tables[tn];
@@ -463,7 +467,6 @@ class BaseWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Record saved via form', 'success');
   }
 
-  // --- Data Macros (Odoo / Access VBA macro concept: simple rule-based auto-actions) ---
   addDataMacro(name, tableName, trigger, actionFn) {
     if (!this._macros) this._macros = {};
     this._macros[name] = { tableName, trigger, action: actionFn };
@@ -488,10 +491,12 @@ class BaseWeb {
     }
   }
 
-  triggerAutoSave() {
+  triggerAutoSave(immediate = false) {
     if (this._saveTimer) clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(async () => {
-      if (window.storageEngine) {
+    this._saveTimer = null;
+    const save = async () => {
+      if (!window.storageEngine) return false;
+      try {
         await window.storageEngine.saveDocument({
           id: this.docId,
           type: 'base',
@@ -500,7 +505,17 @@ class BaseWeb {
           activeTable: this.activeTable,
           updatedAt: Date.now()
         });
+        return true;
+      } catch (error) {
+        console.error('Base save failed:', error);
+        window.sigmaApp && window.sigmaApp.showNotification('Base could not save locally', 'info');
+        return false;
       }
+    };
+    if (immediate) return save();
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      void save();
     }, 1500);
   }
 
@@ -536,7 +551,6 @@ class BaseWeb {
     this.render();
   }
 
-  // --- SQL Query Engine (LibreOffice Base / MS Access Parity) ---
   querySQL(sqlStr) {
     const raw = (sqlStr || this.sqlInputText || '').trim();
     this.sqlInputText = raw;
@@ -615,8 +629,8 @@ class BaseWeb {
   exportQueryCSV() {
     if (!this.queryResults || !this.queryResults.rows.length) return;
     const { columns, rows } = this.queryResults;
-    const header = columns.map(c => `"${c}"`).join(',');
-    const body = rows.map(r => columns.map(c => `"${String(r[c] !== undefined ? r[c] : '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const header = columns.map(c => window.CSVUtils.escapeCell(c)).join(',');
+    const body = rows.map(r => columns.map(c => window.CSVUtils.escapeCell(r[c])).join(',')).join('\n');
     const csv = `${header}\n${body}`;
     if (window.storageEngine) {
       window.storageEngine.saveFileToDisk(csv, `query_result.csv`, 'text/csv');
@@ -842,7 +856,6 @@ class BaseWeb {
         </div>
       `;
     } else if (this.viewMode === 'report') {
-      // Printable Executive Summary Report (MS Access / Odoo Report inspired)
       const numCols = table ? table.columns.filter(c => c.type === 'INTEGER' || c.type === 'REAL') : [];
       viewContent = `
         <div class="base-report-container" style="flex:1; padding:24px; overflow:auto; background:#ffffff; color:#11111b;">

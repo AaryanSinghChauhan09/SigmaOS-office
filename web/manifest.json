@@ -1,7 +1,7 @@
 {
-  "name": "SigmaOS Office Suite",
+  "name": "SigmaOS Office",
   "short_name": "SigmaOffice",
-  "description": "Offline-first universal productivity suite inspired by LibreOffice, OnlyOffice, GenOffice, and CraftOffice",
+  "description": "Offline-first SigmaOS workspace for documents, spreadsheets, presentations, databases, CRM, calendar, and tasks",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#1e1e2e",
@@ -35,9 +35,18 @@
   "file_handlers": [
     {
       "action": "./index.html?app=writer",
+      "name": "SigmaOS Encrypted Workspace Backup",
+      "accept": {
+        "application/vnd.sigmaos.workspace-backup+json": [".sosbackup"]
+      }
+    },
+    {
+      "action": "./index.html?app=writer",
       "name": "WordCraft Documents",
       "accept": {
         "application/json": [".wcf"],
+        "application/vnd.oasis.opendocument.text": [".odt"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
         "text/html": [".html"],
         "text/markdown": [".md"],
         "text/plain": [".txt"]
@@ -48,6 +57,8 @@
       "name": "GridCraft & Spreadsheets",
       "accept": {
         "text/csv": [".csv"],
+        "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
         "application/json": [".gcf"]
       }
     },
@@ -55,7 +66,9 @@
       "action": "./index.html?app=impress",
       "name": "DeckCraft & Presentations",
       "accept": {
-        "application/json": [".dcf"]
+        "application/json": [".dcf"],
+        "application/vnd.oasis.opendocument.presentation": [".odp"],
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"]
       }
     },
     {
@@ -73,6 +86,11 @@
         "image/svg+xml": [".svg"],
         "application/json": [".vcf"]
       }
+    },
+    {
+      "action": "./index.html?app=calendar",
+      "name": "SigmaOS Calendar Events",
+      "accept": { "text/calendar": [".ics"] }
     }
   ]
 }

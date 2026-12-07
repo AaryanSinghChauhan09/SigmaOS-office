@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SigmaOS Office Suite</title>
+  <title>SigmaOS Office</title>
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#2e7d32">
-  <meta name="description" content="Offline-first universal productivity suite for Chromium – inspired by LibreOffice, OnlyOffice, Excalidraw and more">
+  <meta name="description" content="Offline-first SigmaOS workspace for documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks">
   <link rel="stylesheet" href="./css/office.css">
 </head>
 <body data-theme="dark">
@@ -25,6 +25,9 @@
       <button class="nav-tab" data-target="panel-draw">Draw</button>
       <button class="nav-tab" data-target="panel-math">Math</button>
       <button class="nav-tab" data-target="panel-base">Base</button>
+      <button class="nav-tab" data-target="panel-crm">CRM</button>
+      <button class="nav-tab" data-target="panel-calendar">Calendar</button>
+      <button class="nav-tab" data-target="panel-tasks">Tasks</button>
       <button class="nav-tab" data-target="panel-storage">Documents</button>
     </nav>
 
@@ -40,7 +43,6 @@
   <!-- Main Application Body -->
   <main class="office-main">
 
-    <!-- 1. Writer Panel (WordCraft – inspired by LibreOffice Writer & OnlyOffice) -->
     <section id="panel-writer" class="app-panel active">
       <!-- Primary toolbar row -->
       <div class="toolbar">
@@ -49,7 +51,6 @@
         <button class="toolbar-btn" onclick="window.writerApp.execCommand('underline')" title="Underline (Ctrl+U)"><u>U</u></button>
         <button class="toolbar-btn" onclick="window.writerApp.execCommand('strikeThrough')" title="Strikethrough">S̶</button>
         <div class="toolbar-divider"></div>
-        <!-- Font family (LibreOffice-style) -->
         <select id="writer-font-family" class="toolbar-select" title="Font family">
           <option value="serif">Serif</option>
           <option value="sans-serif" selected>Sans-Serif</option>
@@ -81,7 +82,6 @@
         <button class="toolbar-btn" onclick="window.writerApp.execCommand('formatBlock','<h3>')" title="Heading 3">H3</button>
         <button class="toolbar-btn" onclick="window.writerApp.execCommand('formatBlock','<p>')" title="Body paragraph">¶</button>
         <div class="toolbar-divider"></div>
-        <!-- Alignment (OnlyOffice-style) -->
         <button class="toolbar-btn" onclick="window.writerApp.setAlignment('Left')"   title="Align left">⬅</button>
         <button class="toolbar-btn" onclick="window.writerApp.setAlignment('Center')" title="Center">☰</button>
         <button class="toolbar-btn" onclick="window.writerApp.setAlignment('Right')"  title="Align right">➡</button>
@@ -119,13 +119,11 @@
         <button class="toolbar-btn" id="btn-insert-link" title="Insert hyperlink">🔗 Link</button>
         <button class="toolbar-btn" id="btn-insert-image" title="Insert image from file">🖼 Image</button>
         <div class="toolbar-divider"></div>
-        <!-- Document Comments & Review (Google Docs / MS Word inspired) -->
         <button class="toolbar-btn" onclick="window.writerApp.addComment()" title="Add comment to selection">&#128172; Comment</button>
         <button class="toolbar-btn" onclick="window.writerApp.toggleCommentsPanel()" title="Toggle comments sidebar">&#128203; Comments</button>
         <button class="toolbar-btn" onclick="window.writerApp.showDocumentStats()" title="Document statistics &amp; readability">&#128202; Stats</button>
         <button class="toolbar-btn" onclick="window.writerApp.pickFormat()" title="Format Painter">&#128396; Paint</button>
         <div class="toolbar-divider"></div>
-        <!-- Version History & Track Changes (MS Word inspired) -->
         <button class="toolbar-btn" onclick="window.writerApp.captureVersion(prompt('Version label:',''))" title="Capture document version snapshot">&#128247; Snapshot</button>
         <button class="toolbar-btn" onclick="window.writerApp.showVersionHistory()" title="View version history">&#128337; History</button>
         <button class="toolbar-btn" onclick="window.writerApp.enableTrackChanges(prompt('Author:','Author'))" title="Enable track changes">&#9999;&#65039; Track</button>
@@ -153,6 +151,8 @@
         <button id="btn-export-writer-wcf" class="toolbar-btn primary" title="Save as WordCraft (.wcf)">💾 .wcf</button>
         <button id="btn-export-writer-md"  class="toolbar-btn" title="Export as Markdown">.md</button>
         <button id="btn-export-writer-html" class="toolbar-btn" title="Export as HTML">.html</button>
+        <button id="btn-export-writer-odt" class="toolbar-btn" title="Export OpenDocument Text">.odt</button>
+        <button id="btn-export-writer-docx" class="toolbar-btn" title="Export as DOCX">.docx</button>
         <button id="btn-print-writer" class="toolbar-btn" title="Print (Ctrl+P)">🖨️</button>
         <span id="writer-stats" style="margin-left:auto; font-size:12px; color:var(--text-muted);">0 words | 0 chars</span>
       </div>
@@ -169,12 +169,11 @@
         <div id="writer-editor" class="writer-paper" contenteditable="true" spellcheck="true">
           <h1>SigmaOS WordCraft Document</h1>
           <p>Welcome to <strong>SigmaOS Office Writer</strong>, running 100% offline in your Chromium browser.</p>
-          <p>Inspired by <em>LibreOffice Writer</em>, <em>OnlyOffice</em>, and <em>OpenOffice</em> — with full font control, alignment, find/replace, image and link insertion, and Markdown/HTML export.</p>
+          <p>Write and format documents offline with font controls, alignment, find and replace, image and link insertion, and Markdown or HTML export.</p>
         </div>
       </div>
     </section>
 
-    <!-- 2. Calc Panel (GridCraft – inspired by LibreOffice Calc, EtherCalc, Gnumeric) -->
     <section id="panel-calc" class="app-panel">
       <div class="toolbar">
         <button class="toolbar-btn primary" onclick="window.calcApp.recalculateAll()" title="Recalculate all formulas">Σ Recalc</button>
@@ -197,20 +196,20 @@
         <button class="toolbar-btn" onclick="window.calcApp.addCellNote(window.calcApp.activeCoord)" title="Add Cell Note">&#128203; Note</button>
         <button class="toolbar-btn" onclick="window.calcApp.duplicateRow(parseInt(prompt('Duplicate row number:','1'))||1)" title="Duplicate Row">&#10021; Dup Row</button>
         <button id="btn-export-calc-csv" class="toolbar-btn" title="Export as CSV">📋 .csv</button>
+        <button id="btn-export-calc-xlsx" class="toolbar-btn" title="Export as XLSX workbook">📊 .xlsx</button>
+        <button id="btn-export-calc-ods" class="toolbar-btn" title="Export OpenDocument Spreadsheet">.ods</button>
         <button id="btn-export-calc-gcf" class="toolbar-btn primary" title="Save as GridCraft (.gcf)">💾 .gcf</button>
       </div>
       <div class="calc-formula-section">
         <div id="calc-active-cell" class="cell-coord-display">A1</div>
         <input id="calc-formula-bar" class="formula-input" placeholder="Enter value or formula e.g. =SUM(A1:A5)" spellcheck="false">
       </div>
-      <!-- Sheet tabs (EtherCalc-inspired) -->
       <div id="calc-sheet-tabs" class="sheet-tab-bar"></div>
       <div class="calc-grid-wrapper">
         <table id="calc-grid" class="calc-table"></table>
       </div>
     </section>
 
-    <!-- 3. Impress Panel (DeckCraft – inspired by LibreOffice Impress, OnlyOffice Presentation) -->
     <section id="panel-impress" class="app-panel">
       <div class="toolbar">
         <button class="toolbar-btn primary" onclick="window.impressApp.addSlide()" title="Add slide after current">+ Add Slide</button>
@@ -258,6 +257,8 @@
         <button class="toolbar-btn" onclick="window.impressApp.generateSummarySlide()" title="Auto-generate Summary Slide">&#128196; Summary</button>
         <button class="toolbar-btn" onclick="window.impressApp.insertQRCode()" title="Insert QR Code element">&#9726; QR</button>
         <button id="btn-export-impress-dcf"  class="toolbar-btn" title="Save as DeckCraft (.dcf)">💾 .dcf</button>
+        <button id="btn-export-impress-odp" class="toolbar-btn" title="Export OpenDocument Presentation">.odp</button>
+        <button id="btn-export-impress-pptx" class="toolbar-btn" title="Export editable slide text as PPTX">.pptx</button>
         <button id="btn-export-impress-html" class="toolbar-btn" title="Export as HTML slideshow">.html</button>
       </div>
       <div class="impress-layout">
@@ -272,7 +273,6 @@
       </div>
     </section>
 
-    <!-- 4. Draw Panel (VectorCraft – inspired by Excalidraw, draw.io, LibreOffice Draw) -->
     <section id="panel-draw" class="app-panel">
       <div class="toolbar">
         <!-- Tool palette -->
@@ -291,7 +291,6 @@
         <button class="toolbar-btn draw-tool-btn"        data-tool="polygon" onclick="window.drawApp.setTool('polygon')" title="Freehand polygon">✏</button>
         <button class="toolbar-btn draw-tool-btn"        data-tool="select"  onclick="window.drawApp.setTool('select')"  title="Select & move">↖</button>
         <div class="toolbar-divider"></div>
-        <!-- Color pickers (Excalidraw-style inline) -->
         <label class="color-pick-label" title="Stroke color">Stroke <input id="draw-stroke-color" type="color" value="#000000" class="color-pick-input"></label>
         <label class="color-pick-label" title="Fill color">Fill <input id="draw-fill-color" type="color" value="#81c784" class="color-pick-input"></label>
         <!-- Stroke width -->
@@ -338,12 +337,10 @@
       </div>
     </section>
 
-    <!-- 5. Math Panel (MathCraft – inspired by LibreOffice Math, KaTeX) -->
     <section id="panel-math" class="app-panel">
       <div class="toolbar">
         <span style="font-size:12px;font-weight:700;">LaTeX Formula Editor</span>
         <div class="toolbar-divider"></div>
-        <!-- Templates (LibreOffice Math gallery-inspired) -->
         <button class="toolbar-btn" onclick="window.mathApp.insertTemplate('fraction')"    title="Fraction">a/b</button>
         <button class="toolbar-btn" onclick="window.mathApp.insertTemplate('integral')"    title="Integral">∫</button>
         <button class="toolbar-btn" onclick="window.mathApp.insertTemplate('sum')"         title="Summation">∑</button>
@@ -430,8 +427,6 @@
       </div>
     </section>
 
-    <!-- 6. Base Panel (DataCraft – inspired by LibreOffice Base, Airtable, SQLite Viewer) -->
-    <!-- 6. Base Panel (DataCraft – inspired by LibreOffice Base, MS Access, Odoo) -->
     <section id="panel-base" class="app-panel">
       <div class="toolbar">
         <button class="toolbar-btn primary" onclick="window.baseApp.promptNewTable()" title="Create new table">+ Table</button>
@@ -455,19 +450,31 @@
       <div id="base-container" style="flex:1; display:flex; flex-direction:column; overflow:hidden;"></div>
     </section>
 
+    <!-- Local CRM: leads and opportunity pipeline stored in IndexedDB. -->
+    <section id="panel-crm" class="app-panel">
+      <div id="crm-root" class="crm-root"></div>
+    </section>
+    <section id="panel-calendar" class="app-panel">
+      <div id="calendar-root" class="calendar-root"></div>
+    </section>
+    <section id="panel-tasks" class="app-panel">
+      <div id="tasks-root" class="tasks-root"></div>
+    </section>
+
     <!-- 7. Documents Panel (Local IndexedDB store) -->
     <section id="panel-storage" class="app-panel">
       <div class="storage-layout">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <h2>Offline Documents <span style="font-size:13px;font-weight:400;color:var(--text-muted);">(IndexedDB · File System Access API · No Cloud)</span></h2>
-          <div style="display:flex; gap:8px;">
-            <button id="btn-backup-workspace" class="toolbar-btn primary" title="Export full backup of all documents and snapshots">💾 Backup All</button>
-            <button id="btn-restore-workspace" class="toolbar-btn" title="Restore workspace from backup JSON">📂 Restore All</button>
+          <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;">
+            <button id="btn-backup-workspace" class="toolbar-btn primary" title="Create a password-encrypted backup of all workspace data">🔒 Encrypted Backup</button>
+            <button id="btn-backup-workspace-plain" class="toolbar-btn" title="Export a readable JSON backup of all workspace data">Backup JSON</button>
+            <button id="btn-restore-workspace" class="toolbar-btn" title="Restore from JSON or an encrypted workspace backup">📂 Restore All</button>
           </div>
         </div>
         <p style="color:var(--text-muted);font-size:13px;margin-top:4px;">
           All documents are stored <strong>locally</strong> inside your browser. No server or network connection required.
-          Use <kbd>Ctrl+K</kbd> to open the command palette, or <kbd>?</kbd> for keyboard shortcuts.
+          Encrypted backups require a passphrase; readable JSON backups are also available. Use <kbd>Ctrl+K</kbd> to open the command palette, or <kbd>?</kbd> for keyboard shortcuts.
         </p>
         <table class="doc-table">
           <thead>
@@ -485,7 +492,20 @@
 
   </main>
 
-  <!-- Command Palette (Ctrl+K – OnlyOffice-inspired) -->
+  <dialog id="workspace-password-dialog" class="workspace-password-dialog">
+    <form method="dialog" class="workspace-password-form">
+      <h2 data-password-title>Encrypt workspace backup</h2>
+      <p data-password-description>Use a long passphrase you can keep safe. SigmaOS cannot recover it if you forget it.</p>
+      <label>Passphrase<input name="passphrase" type="password" autocomplete="new-password" required minlength="12"></label>
+      <label data-password-confirm-label>Confirm passphrase<input name="confirmPassphrase" type="password" autocomplete="new-password" required minlength="12"></label>
+      <p class="workspace-password-error" data-password-error role="alert"></p>
+      <div class="workspace-password-actions">
+        <button class="toolbar-btn" value="cancel">Cancel</button>
+        <button class="toolbar-btn primary" value="accept">Continue</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="command-palette" class="cmd-palette-overlay" style="display:none;">
     <div class="cmd-palette-box">
       <input id="cmd-input" class="cmd-input" placeholder="Type a command… (e.g. 'export', 'slide', 'formula')">
@@ -560,12 +580,22 @@
 
   <!-- Application Logic (loaded in dependency order, zero CDN) -->
   <script src="./js/storage_engine.js"></script>
+  <script src="./js/csv_utils.js"></script>
+  <script src="./js/xlsx_adapter.js"></script>
+  <script src="./js/ods_adapter.js"></script>
+  <script src="./js/pptx_adapter.js"></script>
+  <script src="./js/odp_adapter.js"></script>
+  <script src="./js/odt_adapter.js"></script>
+  <script src="./js/docx_adapter.js"></script>
   <script src="./js/writer_web.js"></script>
   <script src="./js/calc_web.js"></script>
   <script src="./js/impress_web.js"></script>
   <script src="./js/draw_web.js"></script>
   <script src="./js/math_web.js"></script>
   <script src="./js/base_web.js"></script>
+  <script src="./js/crm_web.js"></script>
+  <script src="./js/calendar_web.js"></script>
+  <script src="./js/tasks_web.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

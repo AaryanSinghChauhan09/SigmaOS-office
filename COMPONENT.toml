@@ -1,6 +1,6 @@
 [component]
 name = "SigmaOS-office"
-description = "Unified productivity suite & style integration (OpenOffice, LibreOffice, GenOffice, OnlyOffice, CraftOffice)"
+description = "Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks"
 version = "0.1.0"
 tier = 5
 
@@ -11,4 +11,4 @@ principles = ["DRY", "KISS", "SOLID", "Arrange-Act-Assert", "Pristine-Sources"]
 [maturity]
 status = "Implemented"
 test_evidence = "6 unit tests passing with cargo test --offline"
-next_milestone = "LibreOffice UNO bridge and web preview exporter"
+next_milestone = "Interoperable workspace exchange and optional multi-device synchronization"

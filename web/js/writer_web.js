@@ -1,6 +1,5 @@
 /**
  * SigmaOS Writer Web (WordCraft).
- * Inspired by: LibreOffice Writer, OnlyOffice Document Server, OpenOffice Writer.
  * Fully offline WYSIWYG rich text document processor for Chromium-based browsers.
  * Features: font controls, alignment, find/replace, image insert, link insert,
  *           horizontal rule, print, undo/redo, keyboard shortcuts (Ctrl+S, Ctrl+H, Ctrl+P).
@@ -28,8 +27,9 @@ class WriterWeb {
     document.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.key === 's') {
         e.preventDefault();
-        this.triggerAutoSave(true);
-        window.sigmaApp && window.sigmaApp.showNotification('Document saved', 'success');
+        this.triggerAutoSave(true).then(saved => {
+          if (saved) window.sigmaApp && window.sigmaApp.showNotification('Document saved', 'success');
+        });
       }
       if (e.ctrlKey && e.key === 'h') {
         e.preventDefault();
@@ -43,7 +43,6 @@ class WriterWeb {
     this.updateStats();
   }
 
-  // --- Core execCommand proxy (LibreOffice Writer-style) ---
   execCommand(cmd, val = null) {
     this.editor.focus();
     document.execCommand(cmd, false, val);
@@ -87,7 +86,6 @@ class WriterWeb {
   indent() { this.execCommand('indent'); }
   outdent() { this.execCommand('outdent'); }
 
-  // --- Table insertion (OnlyOffice-style configurable) ---
   insertTable(rows = 3, cols = 3) {
     let html = '<table border="1" style="width:100%; border-collapse:collapse; margin:12px 0;">';
     html += '<thead><tr>';
@@ -129,7 +127,6 @@ class WriterWeb {
     this.execCommand('insertHTML', `<img src="${dataURL}" style="max-width:100%; height:auto; display:block; margin:8px 0;" alt="Inserted image">`);
   }
 
-  // --- Table of Contents Generator (LibreOffice TOC-inspired) ---
   generateTOC() {
     const headings = this.editor.querySelectorAll('h1, h2, h3');
     if (!headings || headings.length === 0) {
@@ -154,7 +151,6 @@ class WriterWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Table of Contents generated', 'success');
   }
 
-  // --- Footnotes Management (LibreOffice / Academic Style) ---
   insertFootnote(noteText = 'Footnote reference note') {
     const existingFootnotes = this.editor.querySelectorAll('.footnote-ref');
     const fnNum = existingFootnotes.length + 1;
@@ -259,13 +255,11 @@ class WriterWeb {
     return `<p>${html}</p>`;
   }
 
-  // --- Interactive Checklist / To-Dos (Odoo Knowledge / Notion inspired) ---
   insertChecklist(itemText = 'To-do item') {
     const html = `<div class="writer-checklist-item" style="display:flex; align-items:center; gap:8px; margin:4px 0;"><input type="checkbox" style="cursor:pointer; width:16px; height:16px;"><span>${itemText}</span></div><p><br></p>`;
     this.execCommand('insertHTML', html);
   }
 
-  // --- Document Watermark Overlay (MS Word / LibreOffice inspired) ---
   setWatermark(text = 'CONFIDENTIAL') {
     let wm = this.editor.querySelector('.writer-watermark-overlay');
     if (!text || text.trim() === '') {
@@ -284,7 +278,6 @@ class WriterWeb {
     this.triggerAutoSave();
   }
 
-  // --- Line Spacing & Page Color (MS Word / Google Docs inspired) ---
   setLineSpacing(factor = 1.5) {
     this.editor.style.lineHeight = String(factor);
     window.sigmaApp && window.sigmaApp.showNotification(`Line spacing: ${factor}`, 'info');
@@ -296,7 +289,6 @@ class WriterWeb {
     this.triggerAutoSave();
   }
 
-  // --- Mail Merge & Template Tokens (LibreOffice Writer / OpenOffice inspired) ---
   mailMerge(record = {}) {
     let matchCount = 0;
     const walker = document.createTreeWalker(this.editor, NodeFilter.SHOW_TEXT);
@@ -315,7 +307,6 @@ class WriterWeb {
     return matchCount;
   }
 
-  // --- Callouts & Alerts (inspired by GitHub / Notion Callouts) ---
   insertCallout(type = 'NOTE', text = 'Important note content goes here.') {
     const borderColors = { NOTE: '#4dabf7', TIP: '#81c784', WARNING: '#ffb74d', CAUTION: '#e57373', IMPORTANT: '#ba68c8' };
     const bgColors     = { NOTE: '#182438', TIP: '#162e20', WARNING: '#382b18', CAUTION: '#3b1c1c', IMPORTANT: '#2c1a38' };
@@ -333,7 +324,6 @@ class WriterWeb {
     this.execCommand('insertHTML', html);
   }
 
-  // --- Document Outline Navigator (LibreOffice Navigator-inspired) ---
   getOutline() {
     const headings = this.editor.querySelectorAll('h1, h2, h3');
     const outline = [];
@@ -349,7 +339,6 @@ class WriterWeb {
     return outline;
   }
 
-  // --- Find & Replace (inspired by LibreOffice Writer's Find toolbar) ---
   toggleFindReplace() {
     const panel = document.getElementById('writer-find-replace');
     if (panel) {
@@ -406,7 +395,6 @@ class WriterWeb {
     if (this.onWordCountChange) this.onWordCountChange(wc, cc);
   }
 
-  // --- Document Comments & Annotations (Google Docs / MS Word inspired) ---
   addComment(text = null, author = 'Reviewer') {
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -555,7 +543,6 @@ class WriterWeb {
     });
   }
 
-  // --- Document Statistics & Readability Inspector (LibreOffice / MS Word inspired) ---
   showDocumentStats() {
     const text = this.editor.innerText.trim();
     const wc = this.getWordCount();
@@ -640,7 +627,6 @@ class WriterWeb {
     return statsObj;
   }
 
-  // --- Format Painter (MS Word / LibreOffice Writer inspired) ---
   pickFormat() {
     const sel = window.getSelection();
     let target = this.editor;
@@ -693,15 +679,25 @@ class WriterWeb {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // --- Auto-save (LibreOffice Writer AutoRecovery-inspired) ---
   triggerAutoSave(immediate = false) {
     if (this._saveTimer) clearTimeout(this._saveTimer);
-    const delay = immediate ? 0 : 1500;
-    this._saveTimer = setTimeout(async () => {
-      if (window.storageEngine) {
+    this._saveTimer = null;
+    const save = async () => {
+      if (!window.storageEngine) return false;
+      try {
         await window.storageEngine.saveDocument(this.toDocumentObject());
+        return true;
+      } catch (error) {
+        console.error('Writer save failed:', error);
+        window.sigmaApp && window.sigmaApp.showNotification('Writer could not save locally', 'info');
+        return false;
       }
-    }, delay);
+    };
+    if (immediate) return save();
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      void save();
+    }, 1500);
   }
 
   // --- Serialization ---
@@ -870,7 +866,6 @@ class WriterWeb {
     }
   }
 
-  // --- Document Version History (MS Word Track Changes / Google Docs History inspired) ---
   captureVersion(label = null) {
     const tag = label || `v${this._versions ? this._versions.length + 1 : 1} – ${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
     if (!this._versions) this._versions = [];
@@ -932,7 +927,6 @@ class WriterWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Restored: "${v.tag}"`, 'success');
   }
 
-  // --- Change Tracking / Track-Changes (MS Word / LibreOffice Writer inspired) ---
   enableTrackChanges(author = 'Author') {
     this._trackChanges = true;
     this._trackAuthor = author;
@@ -981,7 +975,6 @@ class WriterWeb {
     this.triggerAutoSave();
   }
 
-  // --- Page Break (MS Word / LibreOffice inspired) ---
   insertPageBreak() {
     const hr = document.createElement('div');
     hr.className = 'page-break-marker';
@@ -1004,7 +997,6 @@ class WriterWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Page break inserted', 'success');
   }
 
-  // --- Smart AutoCorrect / AutoFormat (LibreOffice Writer AutoCorrect inspired) ---
   enableAutoCorrect() {
     if (this._autoCorrectEnabled) return;
     this._autoCorrectEnabled = true;
@@ -1045,7 +1037,6 @@ class WriterWeb {
     window.sigmaApp && window.sigmaApp.showNotification('AutoCorrect: OFF', 'info');
   }
 
-  // --- Custom Styles (LibreOffice Writer Paragraph Styles inspired) ---
   applyParagraphStyle(styleName) {
     const styles = {
       'Heading1':       { tag: 'h1', css: 'font-size:2em; font-weight:700; color:var(--accent);' },

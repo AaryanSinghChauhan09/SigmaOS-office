@@ -1,6 +1,5 @@
 /**
  * SigmaOS Draw Web (VectorCraft).
- * Inspired by: Excalidraw, diagrams.net (draw.io), LibreOffice Draw, Inkscape.
  * Features: select tool, text tool, arrow tool, freehand polygon, color pickers,
  *           grid snap, undo/redo stack (50), delete, duplicate, z-order,
  *           PNG export via <canvas>, SVG round-trip.
@@ -754,7 +753,6 @@ class DrawWeb {
     return typeof doc.svgContent === 'string' ? this.loadSVG(doc.svgContent) : false;
   }
 
-  // --- Layer Manager (Illustrator / LibreOffice Draw Layers inspired) ---
   getLayers() {
     if (!this._layers) {
       this._layers = [
@@ -836,7 +834,6 @@ class DrawWeb {
     [this._layers[idx], this._layers[idx + 1]] = [this._layers[idx + 1], this._layers[idx]];
   }
 
-  // --- Align & Distribute Tools (LibreOffice Draw / Inkscape Align & Distribute inspired) ---
   alignSelected(alignment) {
     const svgRect = this.svg.getBoundingClientRect();
     const selected = this.shapes.filter(s => s.getAttribute('data-selected') === 'true');
@@ -867,7 +864,6 @@ class DrawWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Aligned: ${alignment}`, 'success');
   }
 
-  // --- Colour Palette Fill Presets (Inkscape / LibreOffice Draw Material Palette) ---
   applyColourPreset(presetName) {
     const presets = {
       'material-red':      { stroke: '#c62828', fill: '#ef9a9a' },
@@ -891,7 +887,6 @@ class DrawWeb {
     window.sigmaApp && window.sigmaApp.showNotification(`Colour preset "${presetName}" applied`, 'success');
   }
 
-  // --- Group / Ungroup (Inkscape / LibreOffice Draw Grouping inspired) ---
   groupSelected() {
     const selected = this.shapes.filter(s => s.getAttribute('data-selected') === 'true');
     if (selected.length < 2) {
@@ -932,10 +927,12 @@ class DrawWeb {
     window.sigmaApp && window.sigmaApp.showNotification('Group ungrouped', 'success');
   }
 
-  triggerAutoSave() {
+  triggerAutoSave(immediate = false) {
     if (this._saveTimer) clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(async () => {
-      if (window.storageEngine) {
+    this._saveTimer = null;
+    const save = async () => {
+      if (!window.storageEngine) return false;
+      try {
         await window.storageEngine.saveDocument({
           id: this.docId,
           type: 'draw',
@@ -943,7 +940,17 @@ class DrawWeb {
           svgContent: this.exportSVG(),
           updatedAt: Date.now()
         });
+        return true;
+      } catch (error) {
+        console.error('Draw save failed:', error);
+        window.sigmaApp && window.sigmaApp.showNotification('Draw could not save locally', 'info');
+        return false;
       }
+    };
+    if (immediate) return save();
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      void save();
     }, 1500);
   }
 }
