@@ -31,7 +31,7 @@ class TestWebExporter(unittest.TestCase):
             manifest = json.load(fh)
 
         # Assert
-        self.assertEqual(manifest["name"], "SigmaOS Office Suite")
+        self.assertEqual(manifest["name"], "SigmaOS Office")
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual(manifest["start_url"], "./index.html")
         self.assertIn("file_handlers", manifest)
