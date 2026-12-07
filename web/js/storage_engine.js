@@ -45,10 +45,11 @@ class OfficeStorageEngine {
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(['documents'], 'readwrite');
       const store = tx.objectStore('documents');
-      doc.updatedAt = Date.now();
-      const req = store.put(doc);
-      req.onsuccess = () => resolve(doc);
-      req.onerror = () => reject(req.error);
+      const savedDocument = { ...doc, updatedAt: Date.now() };
+      store.put(savedDocument);
+      tx.oncomplete = () => resolve(savedDocument);
+      tx.onabort = () => reject(tx.error || new Error('Document save was aborted'));
+      tx.onerror = () => reject(tx.error || new Error('Document save failed'));
     });
   }
 
@@ -162,20 +163,40 @@ class OfficeStorageEngine {
     if (!this.db) await this.init();
     try {
       const bundle = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      if (bundle.documents && Array.isArray(bundle.documents)) {
+      if (!bundle || bundle.format !== 'SigmaOS.WorkspaceBundle' ||
+          !Array.isArray(bundle.documents) || !Array.isArray(bundle.revisions)) {
+        return false;
+      }
+
+      const validDocuments = bundle.documents.every(doc => doc &&
+        typeof doc === 'object' && !Array.isArray(doc) &&
+        typeof doc.id === 'string' && doc.id.length > 0 &&
+        typeof doc.type === 'string' && doc.type.length > 0);
+      const validRevisions = bundle.revisions.every(rev => rev &&
+        typeof rev === 'object' && !Array.isArray(rev) &&
+        typeof rev.docId === 'string' && rev.docId.length > 0);
+      if (!validDocuments || !validRevisions) return false;
+
+      // Use one transaction so a quota or storage error cannot leave a partial restore.
+      return await new Promise((resolve, reject) => {
+        const tx = this.db.transaction(['documents', 'revisions'], 'readwrite');
+        const documents = tx.objectStore('documents');
+        const revisions = tx.objectStore('revisions');
         for (const doc of bundle.documents) {
-          await this.saveDocument(doc);
+          const updatedAt = Number(doc.updatedAt);
+          documents.put({
+            ...doc,
+            updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now()
+          });
         }
-      }
-      if (bundle.revisions && Array.isArray(bundle.revisions)) {
-        const tx = this.db.transaction(['revisions'], 'readwrite');
-        const store = tx.objectStore('revisions');
         for (const rev of bundle.revisions) {
-          delete rev.revId; // let autoIncrement assign id
-          store.add(rev);
+          const { revId, ...snapshot } = rev;
+          revisions.add(snapshot);
         }
-      }
-      return true;
+        tx.oncomplete = () => resolve(true);
+        tx.onabort = () => reject(tx.error || new Error('Workspace restore was aborted'));
+        tx.onerror = () => reject(tx.error || new Error('Workspace restore failed'));
+      });
     } catch (err) {
       console.error('Workspace import error:', err);
       return false;

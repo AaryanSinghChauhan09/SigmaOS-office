@@ -459,16 +459,38 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     docs.forEach(doc => {
       const tr = document.createElement('tr');
-      tr.innerHTML = `
-        <td><strong>${doc.title || 'Untitled'}</strong></td>
-        <td><span class="type-tag ${doc.type}">${(doc.type || 'doc').toUpperCase()}</span></td>
-        <td>${new Date(doc.updatedAt).toLocaleString()}</td>
-        <td>
-          <button class="btn-action open" data-id="${doc.id}">Open</button>
-          <button class="btn-action delete" data-id="${doc.id}">Delete</button>
-        </td>`;
-      tr.querySelector('.open').onclick   = () => openDoc(doc);
-      tr.querySelector('.delete').onclick = async () => { await window.storageEngine.deleteDocument(doc.id); refreshDocumentList(); };
+      const titleCell = document.createElement('td');
+      const title = document.createElement('strong');
+      title.textContent = doc.title || 'Untitled';
+      titleCell.appendChild(title);
+
+      const typeCell = document.createElement('td');
+      const typeTag = document.createElement('span');
+      const documentType = ['writer', 'calc', 'impress', 'draw', 'base'].includes(doc.type) ? doc.type : 'doc';
+      typeTag.className = `type-tag ${documentType}`;
+      typeTag.textContent = documentType.toUpperCase();
+      typeCell.appendChild(typeTag);
+
+      const updatedCell = document.createElement('td');
+      const updatedAt = Number(doc.updatedAt);
+      updatedCell.textContent = Number.isFinite(updatedAt) && updatedAt > 0
+        ? new Date(updatedAt).toLocaleString()
+        : 'Unknown';
+
+      const actionsCell = document.createElement('td');
+      const openButton = document.createElement('button');
+      openButton.className = 'btn-action open';
+      openButton.textContent = 'Open';
+      openButton.addEventListener('click', () => openDoc(doc));
+      const deleteButton = document.createElement('button');
+      deleteButton.className = 'btn-action delete';
+      deleteButton.textContent = 'Delete';
+      deleteButton.addEventListener('click', async () => {
+        await window.storageEngine.deleteDocument(doc.id);
+        refreshDocumentList();
+      });
+      actionsCell.append(openButton, deleteButton);
+      tr.append(titleCell, typeCell, updatedCell, actionsCell);
       listEl.appendChild(tr);
     });
   }
