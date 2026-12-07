@@ -5,9 +5,9 @@ An offline-first productivity workspace with document, spreadsheet, presentation
 ## Included tools
 
 - Writer for rich text and Markdown, with `.odt` and `.docx` import/export for common text, headings, lists, links, and tables.
-- Calc for multi-sheet spreadsheets, CSV, `.ods`, and `.xlsx` import/export with values and common formulas, including aggregate calculations across mixed ranges and cell arguments.
+- Calc for multi-sheet spreadsheets, CSV, `.ods`, and `.xlsx` import/export with values and common formulas, including cross-sheet cell references and aggregate ranges, nested function calls, spreadsheet operator precedence, dependency-aware recalculation, comparison and wildcard criteria for `COUNTIF`/`SUMIF`/`COUNTIFS`/`SUMIFS`, and explicit circular-reference and divide-by-zero errors.
 - Impress for slide decks, HTML slideshow export, and `.odp`/`.pptx` import/export for editable text and solid backgrounds.
-- Draw for vector drawings; Data for local relational tables and SQL, which restores the latest saved database at startup; plus CRM, calendar with `.ics`, and task board tools. CRM follow-ups can be created as tracked tasks.
+- Draw for vector drawings; Data for local relational tables with SELECT, INSERT, UPDATE, and DELETE SQL, including combined AND/OR filters, plus bounded CSV import/export; it restores the latest saved database at startup. CRM and Tasks also support CSV exchange, calendar supports `.ics`, and CRM follow-ups can be created as tracked tasks.
 
 Office interchange is a best-effort conversion: advanced page layout, images, charts, macros, comments, animations, and other unsupported features may be omitted. Keep the native workspace format when those details matter.
 

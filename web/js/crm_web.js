@@ -100,7 +100,7 @@ class CRMWeb {
       <section class="crm-board" aria-label="Sales stages"></section>
       <dialog class="crm-dialog">
         <form method="dialog" class="crm-form">
-          <h2>Add a lead</h2>
+          <h2 data-form-title>Add a lead</h2>
           <label>Name <input name="name" maxlength="200" required autocomplete="name"></label>
           <label>Company <input name="company" maxlength="200" autocomplete="organization"></label>
           <label>Email <input name="email" type="email" maxlength="320" autocomplete="email"></label>
@@ -109,7 +109,7 @@ class CRMWeb {
           <label>Next action <input name="nextAction" maxlength="500" placeholder="e.g. Send a proposal"></label>
           <div class="crm-form-actions">
             <button class="toolbar-btn" value="cancel">Cancel</button>
-            <button class="toolbar-btn primary" value="save">Save lead</button>
+            <button class="toolbar-btn primary" data-save-label value="save">Save lead</button>
           </div>
         </form>
       </dialog>`;
@@ -243,18 +243,39 @@ class CRMWeb {
   }
 
   addLead(shell = this.root) {
+    this.openLeadDialog(shell);
+  }
+
+  editLead(record, shell = this.root) {
+    this.openLeadDialog(shell, record);
+  }
+
+  openLeadDialog(shell, record = null) {
     const dialog = shell.querySelector('.crm-dialog');
     const form = dialog.querySelector('form');
     form.reset();
     dialog.returnValue = '';
+    dialog.querySelector('[data-form-title]').textContent = record ? 'Edit lead' : 'Add a lead';
+    dialog.querySelector('[data-save-label]').textContent = record ? 'Save changes' : 'Save lead';
+    if (record) {
+      for (const key of ['name', 'company', 'email', 'amount', 'stage', 'nextAction']) {
+        form.elements[key].value = record[key] ?? '';
+      }
+    }
     dialog.showModal();
     dialog.addEventListener('close', () => {
       if (dialog.returnValue !== 'save') return;
+      if (!record && this.records.length >= 10000) {
+        window.sigmaApp?.showNotification('CRM workspace reached its 10,000 lead limit', 'info');
+        return;
+      }
       const values = new FormData(form);
       const name = String(values.get('name') || '').trim();
       if (!name) return;
-      this.records.unshift({
-        id: globalThis.crypto?.randomUUID?.() || `lead_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      const lead = record || {
+        id: globalThis.crypto?.randomUUID?.() || `lead_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      };
+      Object.assign(lead, {
         name: name.slice(0, 200),
         company: String(values.get('company') || '').trim().slice(0, 200),
         email: String(values.get('email') || '').trim().slice(0, 320),
@@ -263,31 +284,11 @@ class CRMWeb {
         nextAction: String(values.get('nextAction') || '').trim().slice(0, 500),
         updatedAt: Date.now()
       });
+      if (!record) this.records.unshift(lead);
       this.render();
       this.triggerAutoSave();
-      window.sigmaApp?.showNotification('Lead saved locally', 'success');
+      window.sigmaApp?.showNotification(record ? 'Lead updated locally' : 'Lead saved locally', 'success');
     }, { once: true });
-  }
-
-  editLead(record) {
-    const name = window.prompt('Name:', record.name);
-    if (name === null) return;
-    const company = window.prompt('Company:', record.company);
-    if (company === null) return;
-    const email = window.prompt('Email:', record.email);
-    if (email === null) return;
-    const amount = window.prompt(`Opportunity value (${this.currency}):`, String(record.amount));
-    if (amount === null) return;
-    const nextAction = window.prompt('Next action:', record.nextAction);
-    if (nextAction === null) return;
-    record.name = name.trim().slice(0, 200) || record.name;
-    record.company = company.trim().slice(0, 200);
-    record.email = email.trim().slice(0, 320);
-    record.amount = this._amount(amount);
-    record.nextAction = nextAction.trim().slice(0, 500);
-    record.updatedAt = Date.now();
-    this.render();
-    this.triggerAutoSave();
   }
 
   async importCSV() {
@@ -303,7 +304,7 @@ class CRMWeb {
         return;
       }
       try {
-        const rows = this._parseCSV(await file.text());
+        const rows = window.CSVUtils.parse(await file.text(), { maxRows: 10001, maxColumns: 50 });
         if (rows.length < 2 || rows.length > 10001) throw new Error('CSV must contain a header and at most 10,000 leads');
         const headers = rows[0].map(value => value.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]/g, ''));
         const column = (...names) => headers.findIndex(header => names.includes(header));
@@ -315,6 +316,20 @@ class CRMWeb {
         const stageIndex = column('stage', 'status', 'pipeline', 'leadstatus');
         const actionIndex = column('nextaction', 'nextstep', 'followup');
         const byEmail = new Map(this.records.filter(record => record.email).map(record => [record.email.toLowerCase(), record]));
+        const incomingEmails = new Set();
+        let newRecordCount = 0;
+        for (const row of rows.slice(1)) {
+          if (!String(row[nameIndex] || '').trim()) continue;
+          const email = emailIndex >= 0 ? String(row[emailIndex] || '').trim().slice(0, 320).toLowerCase() : '';
+          if (!email) newRecordCount++;
+          else if (!byEmail.has(email) && !incomingEmails.has(email)) {
+            incomingEmails.add(email);
+            newRecordCount++;
+          }
+        }
+        if (this.records.length + newRecordCount > 10000) {
+          throw new Error('Import would exceed the 10,000 lead workspace limit');
+        }
         let imported = 0;
         for (const row of rows.slice(1)) {
           const name = String(row[nameIndex] || '').trim().slice(0, 200);
@@ -347,45 +362,6 @@ class CRMWeb {
     input.addEventListener('cancel', () => input.remove(), { once: true });
     document.body.appendChild(input);
     input.click();
-  }
-
-  _parseCSV(text) {
-    const rows = [];
-    let parsedRows = 0;
-    let row = [];
-    let field = '';
-    let quoted = false;
-    const append = value => {
-      field += value;
-      if (field.length > 50000) throw new Error('CSV field is too long');
-    };
-    const pushField = () => {
-      if (row.length >= 50) throw new Error('CSV supports at most 50 columns');
-      row.push(field);
-      field = '';
-    };
-    const pushRow = () => {
-      pushField();
-      if (++parsedRows > 10001) throw new Error('CSV contains too many rows');
-      if (row.some(value => value.length > 0)) rows.push(row);
-      row = [];
-    };
-    for (let index = 0; index < text.length; index++) {
-      const char = text[index];
-      if (quoted) {
-        if (char === '"' && text[index + 1] === '"') { append('"'); index++; }
-        else if (char === '"') quoted = false;
-        else append(char);
-      } else if (char === '"' && field.length === 0) quoted = true;
-      else if (char === ',') pushField();
-      else if (char === '\n' || char === '\r') {
-        if (char === '\r' && text[index + 1] === '\n') index++;
-        pushRow();
-      } else append(char);
-    }
-    if (quoted) throw new Error('CSV contains an unclosed quoted field');
-    pushRow();
-    return rows;
   }
 
   exportCSV() {

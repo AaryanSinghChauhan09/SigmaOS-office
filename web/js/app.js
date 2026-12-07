@@ -5,6 +5,7 @@
  *           multi-format export, print support, IndexedDB recent docs.
  */
 document.addEventListener('DOMContentLoaded', async () => {
+  let localStorageReady = false;
   // 1. Register Service Worker for Offline PWA
   if ('serviceWorker' in navigator) {
     try {
@@ -17,13 +18,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 2. Initialize Storage Engine
   if (window.storageEngine) {
-    await window.storageEngine.init();
-    refreshDocumentList();
     try {
+      await window.storageEngine.init();
+      localStorageReady = true;
+      refreshDocumentList();
       const savedTheme = await window.storageEngine.getSetting('theme');
       if (savedTheme === 'dark' || savedTheme === 'light') document.body.dataset.theme = savedTheme;
     } catch (error) {
-      console.error('Theme preference load failed:', error);
+      console.error('Local storage initialization failed:', error);
     }
   }
 
@@ -42,6 +44,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   window.addEventListener('online',  updateOnlineStatus);
   window.addEventListener('offline', updateOnlineStatus);
   updateOnlineStatus();
+  const storageStatusEl = document.getElementById('storage-status');
+  const renderStorageStatus = () => {
+    if (!storageStatusEl) return;
+    storageStatusEl.textContent = localStorageReady ? 'LOCAL SAVING ON' : 'SAVING UNAVAILABLE';
+    storageStatusEl.className = `status-badge ${localStorageReady ? 'storage-ready' : 'storage-unavailable'}`;
+    storageStatusEl.title = localStorageReady
+      ? 'Documents and workspace data are saved in this browser'
+      : 'Local storage could not be opened; edits cannot be saved on this device';
+  };
+  const updateStorageStatus = () => {
+    localStorageReady = true;
+    renderStorageStatus();
+  };
+  renderStorageStatus();
+  window.addEventListener('sigmaos-storage-ready', updateStorageStatus);
 
   // 4. Initialize Sub-Engines
   window.writerApp  = new WriterWeb(document.getElementById('writer-editor'), {});
@@ -119,6 +136,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, 3000);
     }
   };
+  if (!localStorageReady) {
+    window.sigmaApp.showNotification('Local storage is unavailable. You can continue editing, but changes cannot be saved on this device.', 'info');
+  }
 
   // 7. Theme toggle (dark ↔ light)
   const themeBtn = document.getElementById('btn-theme-toggle');
@@ -143,18 +163,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const cmdResults  = document.getElementById('cmd-results');
 
   const COMMANDS = [
-    { label: 'Writer – New Document',   action: () => { window.writerApp.clearDocument(); switchTab('panel-writer'); } },
+    { label: 'Writer – New Document',   action: async () => { if (await window.writerApp.clearDocument()) switchTab('panel-writer'); } },
     { label: 'Writer – Split Markdown', action: () => { switchTab('panel-writer'); window.writerApp.toggleSplitView(); } },
     { label: 'Writer – Generate TOC',   action: () => { switchTab('panel-writer'); window.writerApp.generateTOC(); } },
     { label: 'Writer – Insert Callout', action: () => { switchTab('panel-writer'); window.writerApp.insertCallout('NOTE'); } },
     { label: 'Writer – Insert Code',    action: () => { switchTab('panel-writer'); window.writerApp.insertCodeBlock(); } },
-    { label: 'Calc – New Spreadsheet',  action: () => { switchTab('panel-calc'); } },
+    { label: 'Calc – New Spreadsheet',  action: async () => { if (await window.calcApp.newWorkbook()) switchTab('panel-calc'); } },
     { label: 'Calc – Generate Chart',   action: () => { switchTab('panel-calc'); showChartModal(); } },
     { label: 'Calc – Pivot Table',      action: () => { switchTab('panel-calc'); showPivotModal(); } },
     { label: 'Calc – Sort Ascending',   action: () => { switchTab('panel-calc'); window.calcApp.sortRange('A1:C10', 0, true); } },
     { label: 'Calc – Sort Descending',  action: () => { switchTab('panel-calc'); window.calcApp.sortRange('A1:C10', 0, false); } },
+    { label: 'Impress – New Presentation', action: async () => { if (await window.impressApp.newPresentation()) switchTab('panel-impress'); } },
     { label: 'Impress – Add Slide',     action: () => { switchTab('panel-impress'); window.impressApp.addSlide(); } },
     { label: 'Impress – Presenter View',action: () => { switchTab('panel-impress'); window.impressApp.startPresenterMode(); } },
+    { label: 'Draw – New Drawing',      action: async () => { if (await window.drawApp.newDrawing()) switchTab('panel-draw'); } },
     { label: 'Draw – Sticky Note',      action: () => { switchTab('panel-draw'); window.drawApp.setTool('sticky'); } },
     { label: 'Draw – Highlighter',      action: () => { switchTab('panel-draw'); window.drawApp.setTool('highlighter'); } },
     { label: 'Draw – Smart Connector',  action: () => { switchTab('panel-draw'); window.drawApp.setTool('connector'); } },
@@ -930,7 +952,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function refreshDocumentList() {
     const listEl = document.getElementById('doc-list-body');
     if (!listEl || !window.storageEngine) return;
-    const docs = await window.storageEngine.listDocuments();
+    let docs;
+    try {
+      docs = await window.storageEngine.listDocuments();
+    } catch (error) {
+      console.error('Document list could not be loaded:', error);
+      listEl.replaceChildren();
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.textContent = 'Local storage is unavailable. Saved documents cannot be listed.';
+      row.appendChild(cell);
+      listEl.appendChild(row);
+      return;
+    }
     listEl.innerHTML = '';
     if (docs.length === 0) {
       listEl.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--text-muted);">No saved documents. Files are stored locally in IndexedDB — no cloud required.</td></tr>';
@@ -965,8 +1000,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       deleteButton.className = 'btn-action delete';
       deleteButton.textContent = 'Delete';
       deleteButton.addEventListener('click', async () => {
-        await window.storageEngine.deleteDocument(doc.id);
-        refreshDocumentList();
+        if (!window.confirm(`Delete “${doc.title || 'Untitled'}” and its saved snapshots from this device?`)) return;
+        deleteButton.disabled = true;
+        const openEngine = [window.writerApp, window.calcApp, window.impressApp, window.drawApp,
+          window.baseApp, window.crmApp, window.calendarApp, window.tasksApp]
+          .find(engine => engine?.docId === doc.id);
+        if (openEngine?._saveTimer) clearTimeout(openEngine._saveTimer);
+        if (openEngine) openEngine._saveTimer = null;
+        try {
+          await window.storageEngine.deleteDocument(doc.id);
+          if (openEngine) {
+            window.sigmaApp.showNotification('Document deleted', 'success');
+            window.location.reload();
+            return;
+          }
+          await refreshDocumentList();
+          window.sigmaApp.showNotification('Document deleted', 'success');
+        } catch (error) {
+          deleteButton.disabled = false;
+          console.error('Document delete failed:', error);
+          window.sigmaApp.showNotification('Document could not be deleted', 'info');
+        }
       });
       actionsCell.append(openButton, deleteButton);
       tr.append(titleCell, typeCell, updatedCell, actionsCell);

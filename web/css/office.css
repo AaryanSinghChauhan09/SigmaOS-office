@@ -124,6 +124,17 @@ body[data-theme="light"] .brand-title {
   color: #ffffff;
 }
 
+.status-badge.storage-ready {
+  background-color: #245d4b;
+  color: #ffffff;
+}
+
+.status-badge.storage-unavailable,
+.status-badge.storage-checking {
+  background-color: #8a4b08;
+  color: #ffffff;
+}
+
 .btn-header {
   background-color: var(--border-color);
   color: var(--text-primary);
@@ -799,6 +810,7 @@ body[data-theme="light"] .draw-container {
 .tasks-root { flex:1; min-height:0; overflow:auto; }
 .tasks-shell { max-width:1500px; margin:0 auto; padding:28px; }
 .tasks-header { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-bottom:22px; }
+.tasks-header-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .tasks-header h1 { color:var(--text-primary); font-size:28px; margin:4px 0; }
 .tasks-eyebrow { color:var(--accent-mint); font-size:10px; font-weight:800; letter-spacing:1.4px; }
 .tasks-subtitle,.tasks-local-note { color:var(--text-muted); font-size:12px; }
@@ -843,6 +855,7 @@ body[data-theme="light"] .draw-container {
 @media (max-width:600px) {
   .tasks-shell { padding:14px; }
   .tasks-header { align-items:flex-start; flex-direction:column; }
+  .tasks-header-actions { width:100%; }
   .tasks-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .tasks-tools { align-items:stretch; flex-direction:column; }
   .tasks-search input,.tasks-filter select { width:100%; }

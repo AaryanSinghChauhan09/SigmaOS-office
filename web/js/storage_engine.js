@@ -36,6 +36,7 @@ class OfficeStorageEngine {
 
       request.onsuccess = (event) => {
         this.db = event.target.result;
+        window.dispatchEvent(new Event('sigmaos-storage-ready'));
         resolve(this);
       };
 
@@ -112,11 +113,18 @@ class OfficeStorageEngine {
   async deleteDocument(id) {
     if (!this.db) await this.init();
     return new Promise((resolve, reject) => {
-      const tx = this.db.transaction(['documents'], 'readwrite');
-      const store = tx.objectStore('documents');
-      const req = store.delete(id);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
+      const tx = this.db.transaction(['documents', 'revisions'], 'readwrite');
+      tx.objectStore('documents').delete(id);
+      const revisions = tx.objectStore('revisions');
+      const request = revisions.getAll();
+      request.onsuccess = () => {
+        for (const revision of request.result || []) {
+          if (revision.docId === id) revisions.delete(revision.revId);
+        }
+      };
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => reject(tx.error || new Error('Document delete was aborted'));
+      tx.onerror = () => reject(tx.error || new Error('Document delete failed'));
     });
   }
 
@@ -133,8 +141,10 @@ class OfficeStorageEngine {
         data: data
       };
       const req = store.add(entry);
-      req.onsuccess = () => resolve(entry);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => { entry.revId = req.result; };
+      tx.oncomplete = () => resolve(entry);
+      tx.onabort = () => reject(tx.error || new Error('Snapshot save was aborted'));
+      tx.onerror = () => reject(tx.error || new Error('Snapshot save failed'));
     });
   }
 
@@ -158,9 +168,10 @@ class OfficeStorageEngine {
     return new Promise((resolve, reject) => {
       const tx = this.db.transaction(['revisions'], 'readwrite');
       const store = tx.objectStore('revisions');
-      const req = store.delete(revId);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
+      store.delete(revId);
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => reject(tx.error || new Error('Snapshot delete was aborted'));
+      tx.onerror = () => reject(tx.error || new Error('Snapshot delete failed'));
     });
   }
 

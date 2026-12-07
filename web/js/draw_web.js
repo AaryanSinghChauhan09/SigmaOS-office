@@ -579,12 +579,58 @@ class DrawWeb {
     this.triggerAutoSave();
   }
 
+  async newDrawing() {
+    const hasShapes = this.svg.querySelector('[data-sigma-shape]') !== null;
+    let existingDocument = null;
+    if (window.storageEngine) {
+      try { existingDocument = await window.storageEngine.getDocument(this.docId); }
+      catch (error) { console.error('Current drawing could not be checked before creating a new one:', error); }
+    }
+    if (this._saveTimer || hasShapes || existingDocument) {
+      const saved = await this.triggerAutoSave(true);
+      if (!saved && !window.confirm('The current drawing could not be saved. Create a new drawing anyway? The current edits may be lost.')) return false;
+    }
+
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = `draw_${uniqueId}`;
+    this.title = 'Untitled Drawing';
+    this.currentTool = 'rect';
+    this.strokeColor = '#000000';
+    this.fillColor = '#81c784';
+    this.strokeWidth = 2;
+    this.gridSnap = false;
+    this.gridSize = 20;
+    this.shapes = [];
+    this.currentElement = null;
+    this.selectedElement = null;
+    this.isDrawing = false;
+    this._history = [];
+    this._redoStack = [];
+    this._layers = null;
+    this._polyPoints = [];
+    this._highlighterPoints = [];
+    this._dragging = false;
+    this._initDefs();
+    this.setTool('rect');
+    const strokeInput = document.getElementById('draw-stroke-color');
+    const fillInput = document.getElementById('draw-fill-color');
+    const widthInput = document.getElementById('draw-stroke-width');
+    const widthLabel = document.getElementById('draw-width-label');
+    if (strokeInput) strokeInput.value = this.strokeColor;
+    if (fillInput) fillInput.value = this.fillColor;
+    if (widthInput) widthInput.value = String(this.strokeWidth);
+    if (widthLabel) widthLabel.textContent = `${this.strokeWidth}px`;
+    this.resetZoom();
+    this.triggerAutoSave();
+    return true;
+  }
+
   // --- Export ---
   exportSVG() {
     return new XMLSerializer().serializeToString(this.svg);
   }
 
-  loadSVG(markup) {
+  loadSVG(markup, newDocument = false) {
     if (typeof markup !== 'string' || markup.length > 2_000_000) return false;
     const parser = new DOMParser();
     const parsed = parser.parseFromString(markup, 'image/svg+xml');
@@ -655,6 +701,10 @@ class DrawWeb {
       if (safeChild) fragment.appendChild(safeChild);
     });
     if (elementCount > 10000) return false;
+    if (newDocument) {
+      const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      this.docId = `draw_${uniqueId}`;
+    }
     const viewBox = root.getAttribute('viewBox');
     if (viewBox && isNumberList(viewBox)) {
       const dimensions = viewBox.trim().split(/[\s,]+/).map(Number);
@@ -735,7 +785,7 @@ class DrawWeb {
     try {
       const data = typeof json === 'string' ? JSON.parse(json) : json;
       if (!data || typeof data !== 'object' || data.format !== 'SigmaOS.VectorCraft' || typeof data.svg !== 'string') return false;
-      if (!this.loadSVG(data.svg)) return false;
+      if (!this.loadSVG(data.svg, true)) return false;
       this.title = typeof data.title === 'string' && data.title ? data.title : 'Untitled Drawing';
       if (typeof data.strokeColor === 'string' && /^#[\da-f]{3,8}$/i.test(data.strokeColor)) this.strokeColor = data.strokeColor;
       if (typeof data.fillColor === 'string' && /^#[\da-f]{3,8}$/i.test(data.fillColor)) this.fillColor = data.fillColor;

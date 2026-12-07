@@ -44,7 +44,9 @@ class TasksWeb {
     shell.innerHTML = `
       <header class="tasks-header"><div><p class="tasks-eyebrow">PRIVATE · LOCAL · OFFLINE</p><h1>Tasks</h1>
         <p class="tasks-subtitle">Plan work and track deadlines. Tasks are saved on this device and included in workspace backups.</p></div>
-        <button class="toolbar-btn primary" data-action="add">＋ New task</button></header>
+        <div class="tasks-header-actions"><button class="toolbar-btn" data-action="import">Import CSV</button>
+          <button class="toolbar-btn" data-action="export">Export CSV</button>
+          <button class="toolbar-btn primary" data-action="add">＋ New task</button></div></header>
       <section class="tasks-summary" aria-label="Task summary">
         <article><span>To do</span><strong data-count="todo">0</strong></article>
         <article><span>In progress</span><strong data-count="doing">0</strong></article>
@@ -73,7 +75,97 @@ class TasksWeb {
     filter.value = this.filter;
     filter.addEventListener('change', () => { this.filter = filter.value; this.renderBoard(shell); });
     shell.querySelector('[data-action="add"]').addEventListener('click', () => this.openDialog(shell));
+    shell.querySelector('[data-action="import"]').addEventListener('click', () => this.importCSV());
+    shell.querySelector('[data-action="export"]').addEventListener('click', () => this.exportCSV());
     this.renderBoard(shell);
+  }
+
+  async importCSV() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.csv,text/csv';
+    input.hidden = true;
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      try {
+        if (file.size > 25_000_000) throw new Error('CSV file exceeds the 25 MB import limit');
+        const rows = window.CSVUtils.parse(await file.text(), { maxRows: 5001, maxColumns: 20 });
+        if (rows.length < 2) throw new Error('CSV must contain a header and at least one task');
+        const headers = rows[0].map(value => value.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''));
+        const column = (...names) => headers.findIndex(header => names.includes(header));
+        const titleIndex = column('title', 'task', 'tasktitle', 'name');
+        if (titleIndex < 0) throw new Error('CSV needs a Title or Task column');
+        const projectIndex = column('project', 'category');
+        const dueIndex = column('duedate', 'deadline', 'due');
+        const priorityIndex = column('priority');
+        const statusIndex = column('status', 'state');
+        const descriptionIndex = column('description', 'details', 'notes');
+        const sourceIndex = column('sourceid', 'crmleadid');
+        const prepared = rows.slice(1).map(row => ({
+          title: String(row[titleIndex] || '').trim().slice(0, 300),
+          project: projectIndex >= 0 ? String(row[projectIndex] || '').trim().slice(0, 100) : '',
+          dueDate: dueIndex >= 0 ? this._validDate(String(row[dueIndex] || '').trim()) : '',
+          priority: priorityIndex >= 0 && ['low', 'normal', 'high', 'urgent'].includes(String(row[priorityIndex]).trim().toLowerCase())
+            ? String(row[priorityIndex]).trim().toLowerCase() : 'normal',
+          status: statusIndex >= 0 ? this._status(String(row[statusIndex] || '').trim()) : 'todo',
+          description: descriptionIndex >= 0 ? String(row[descriptionIndex] || '').trim().slice(0, 3000) : '',
+          sourceId: sourceIndex >= 0 ? String(row[sourceIndex] || '').trim().slice(0, 100) : ''
+        })).filter(task => task.title);
+        if (!prepared.length) throw new Error('CSV contains no rows with a task title');
+        const knownSources = new Set(this.tasks.map(task => task.sourceId).filter(Boolean));
+        const incomingSources = new Set();
+        let newTasks = 0;
+        for (const task of prepared) {
+          if (!task.sourceId || (!knownSources.has(task.sourceId) && !incomingSources.has(task.sourceId))) newTasks++;
+          if (task.sourceId) incomingSources.add(task.sourceId);
+        }
+        if (this.tasks.length + newTasks > 5000) throw new Error('Import would exceed the 5,000 task limit');
+        let imported = 0;
+        for (const data of prepared) {
+          let task = data.sourceId ? this.tasks.find(item => item.sourceId === data.sourceId) : null;
+          if (!task) {
+            task = { id: globalThis.crypto?.randomUUID?.() || `task_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` };
+            this.tasks.push(task);
+          }
+          Object.assign(task, data, { updatedAt: Date.now() });
+          imported++;
+        }
+        this.renderBoard();
+        this.triggerAutoSave();
+        window.sigmaApp?.showNotification(`Imported ${imported} tasks from CSV`, 'success');
+      } catch (error) {
+        window.sigmaApp?.showNotification(error.message || 'Could not import task CSV', 'info');
+      }
+    }, { once: true });
+    input.addEventListener('cancel', () => input.remove(), { once: true });
+    document.body.appendChild(input);
+    input.click();
+  }
+
+  exportCSV() {
+    const headers = ['Title', 'Project', 'Due Date', 'Priority', 'Status', 'Description', 'CRM Lead ID', 'Updated'];
+    const rows = this.tasks.map(task => [
+      task.title, task.project, task.dueDate, task.priority, task.status,
+      task.description, task.sourceId, new Date(task.updatedAt).toISOString()
+    ]);
+    const csv = [headers, ...rows].map(row => row.map(value => window.CSVUtils.escapeCell(value)).join(',')).join('\r\n');
+    this.storage.downloadBlob(csv, 'sigmaos-tasks.csv', 'text/csv');
+  }
+
+  _status(value) {
+    const status = String(value || '').trim().toLowerCase();
+    if (['done', 'complete', 'completed', 'closed'].includes(status)) return 'done';
+    if (['doing', 'in progress', 'in-progress', 'active'].includes(status)) return 'doing';
+    return 'todo';
+  }
+
+  _validDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+    const date = new Date(`${value}T00:00:00`);
+    const normalized = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    return normalized === value ? value : '';
   }
 
   _today() {

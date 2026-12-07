@@ -239,6 +239,42 @@ class ImpressWeb {
     this.triggerAutoSave();
   }
 
+  async newPresentation() {
+    const defaultSlide = {
+      title: 'Welcome to SigmaOS Office',
+      content: '• Offline-first architecture in Chromium\n• Local IndexedDB & File System Access\n• Native Craft & ODF Interoperability',
+      notes: 'Introduction slide for attendees.',
+      bg: '#1e3a5f',
+      textColor: '#ffffff',
+      layout: 'content',
+      transition: 'fade',
+      elements: []
+    };
+    const isStarterDeck = this.slides.length === 1 && JSON.stringify(this.slides[0]) === JSON.stringify(defaultSlide);
+    let existingDocument = null;
+    if (window.storageEngine) {
+      try { existingDocument = await window.storageEngine.getDocument(this.docId); }
+      catch (error) { console.error('Current Impress presentation could not be checked before creating a new one:', error); }
+    }
+    if (this._saveTimer || !isStarterDeck || existingDocument) {
+      const saved = await this.triggerAutoSave(true);
+      if (!saved && !window.confirm('The current presentation could not be saved. Create a new presentation anyway? The current edits may be lost.')) return false;
+    }
+
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = `deck_${uniqueId}`;
+    this.title = 'Untitled Presentation';
+    this.slides = [{
+      title: 'Slide 1', content: '', notes: '', bg: '#1e3a5f', textColor: '#ffffff',
+      layout: 'content', transition: 'fade', elements: [], animations: []
+    }];
+    this.activeSlideIdx = 0;
+    this.renderThumbnails();
+    this.renderActiveSlide();
+    this.triggerAutoSave();
+    return true;
+  }
+
   applyLayout(slideIndex, layoutType = 'content') {
     const idx = slideIndex !== undefined ? slideIndex : this.activeSlideIdx;
     const s = this.slides[idx];
@@ -541,7 +577,8 @@ show();
 
     this.slides = slides;
     this.title = typeof data.title === 'string' && data.title ? data.title.slice(0, 1000) : 'Untitled Presentation';
-    this.docId = typeof data.id === 'string' && data.id ? data.id : `deck_${Date.now()}`;
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = typeof data.id === 'string' && data.id ? data.id : `deck_${uniqueId}`;
     this.activeSlideIdx = 0;
     this.renderThumbnails();
     this.renderActiveSlide();

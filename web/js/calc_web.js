@@ -3,6 +3,21 @@
  * Fully offline reactive spreadsheet with multi-sheet tabs, 35+ functions,
  * fill-down, sort, cell formatting, keyboard navigation, and CSV import.
  */
+const CALC_FORMULA_FUNCTIONS = new Set([
+  'IFERROR', 'SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'STDEV', 'MEDIAN', 'MODE', 'PRODUCT',
+  'IF', 'AND', 'OR', 'NOT', 'CONCAT', 'CONCATENATE', 'LEFT', 'RIGHT', 'MID', 'LEN', 'UPPER', 'LOWER', 'TRIM',
+  'ABS', 'ROUND', 'FLOOR', 'CEILING', 'CEIL', 'MOD', 'POWER', 'SQRT', 'PI', 'EXP', 'LN', 'LOG', 'NOW', 'TODAY',
+  'YEAR', 'MONTH', 'DAY', 'ISERROR', 'COUNTIF', 'COUNTIFS', 'SUMIF', 'SUMIFS', 'VLOOKUP', 'INDEX', 'MATCH', 'PMT', 'FV', 'PV', 'FACT',
+  'GCD', 'LCM', 'BIN2DEC', 'DEC2BIN', 'HEX2DEC', 'DEC2HEX', 'SUBSTITUTE', 'REPLACE', 'NPV', 'SPARKLINE'
+]);
+
+class CalcFormulaError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
 class CalcWeb {
   constructor(tableElement, formulaBarInput, activeCellDisplay, rows = 30, cols = 15) {
     this.table = tableElement;
@@ -45,6 +60,26 @@ class CalcWeb {
     return [parseInt(m[2]), col - 1]; // [rowNum, colIdx]
   }
 
+  _resolveCellReference(reference, fallbackSheet = null) {
+    let coord = String(reference || '').trim();
+    let sheet = fallbackSheet || this._formulaContextSheet || this.activeSheet;
+    const separator = coord.lastIndexOf('!');
+    if (separator >= 0) {
+      let sheetName = coord.slice(0, separator).trim();
+      coord = coord.slice(separator + 1).trim();
+      if (sheetName.startsWith("'") && sheetName.endsWith("'")) {
+        sheetName = sheetName.slice(1, -1).replace(/''/g, "'");
+      } else if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(sheetName)) {
+        return null;
+      }
+      sheet = Object.keys(this.sheets).find(name => name.toLocaleLowerCase() === sheetName.toLocaleLowerCase());
+    }
+    const normalizedCoord = coord.toUpperCase();
+    return sheet && this.sheets[sheet] && this.parseCoord(normalizedCoord)
+      ? { sheet, coord: normalizedCoord }
+      : null;
+  }
+
   addSheet(name) {
     const sheetName = name || `Sheet${Object.keys(this.sheets).length + 1}`;
     if (!this.sheets[sheetName]) this.sheets[sheetName] = {};
@@ -68,6 +103,40 @@ class CalcWeb {
     this.renderGrid();
     this._renderSheetTabs();
     this.recalculateAll();
+  }
+
+  async newWorkbook() {
+    const hasCells = Object.values(this.sheets).some(sheet => Object.keys(sheet).length > 0);
+    let existingDocument = null;
+    if (window.storageEngine) {
+      try { existingDocument = await window.storageEngine.getDocument(this.docId); }
+      catch (error) { console.error('Current Calc workbook could not be checked before creating a new workbook:', error); }
+    }
+    if (this._saveTimer || hasCells || existingDocument) {
+      const saved = await this.triggerAutoSave(true);
+      if (!saved && !window.confirm('The current spreadsheet could not be saved. Create a new spreadsheet anyway? The current edits may be lost.')) return false;
+    }
+
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = `sheet_${uniqueId}`;
+    this.title = 'Untitled Spreadsheet';
+    this.sheets = { Sheet1: {} };
+    this.activeSheet = 'Sheet1';
+    this.cellFormats = {};
+    this.dataValidations = {};
+    this._namedRanges = {};
+    this._cellNotes = {};
+    this._printArea = null;
+    this._freezeRows = 0;
+    this._freezeCols = 0;
+    this.numRows = 30;
+    this.numCols = 15;
+    this.activeCoord = 'A1';
+    this.renderGrid();
+    this._renderSheetTabs();
+    this.selectCell('A1');
+    this.recalculateAll();
+    return true;
   }
 
   _renderSheetTabs() {
@@ -203,9 +272,14 @@ class CalcWeb {
     this.cells[coord].raw = raw;
   }
 
-  getCellValue(coord) {
-    const c = this.cells[coord];
+  getCellValue(coord, fallbackSheet = null) {
+    const reference = this._resolveCellReference(coord, fallbackSheet);
+    if (!reference) return String(coord).includes('!') ? '#REF!' : '';
+    const c = this.sheets[reference.sheet][reference.coord];
     if (!c) return '';
+    if (this._formulaStack && c.raw && c.raw.startsWith('=')) {
+      return this._evaluateFormulaCell(reference.coord, reference.sheet);
+    }
     return c.value !== undefined ? c.value : (c.raw || '');
   }
 
@@ -274,18 +348,25 @@ class CalcWeb {
 
   // --- Recalculate ---
   recalculateAll() {
-    for (const [coord, c] of Object.entries(this.cells)) {
-      if (c.raw && c.raw.startsWith('=')) {
-        try {
-          c.value = this.evalFormula(c.raw.substring(1));
-        } catch {
-          c.value = '#ERROR!';
+    for (const sheet of Object.values(this.sheets)) {
+      for (const c of Object.values(sheet)) {
+        if (!(c.raw && c.raw.startsWith('='))) {
+          const num = Number(c.raw);
+          c.value = (!isNaN(num) && c.raw !== '') ? num : (c.raw || '');
         }
-      } else {
-        const num = Number(c.raw);
-        c.value = (!isNaN(num) && c.raw !== '') ? num : (c.raw || '');
       }
     }
+    this._formulaStack = [];
+    this._formulaCalculated = new Set();
+    this._circularCells = new Set();
+    for (const [sheetName, sheet] of Object.entries(this.sheets)) {
+      for (const [coord, cell] of Object.entries(sheet)) {
+        if (cell.raw && cell.raw.startsWith('=')) this._evaluateFormulaCell(coord, sheetName);
+      }
+    }
+    this._formulaStack = null;
+    this._formulaCalculated = null;
+    this._circularCells = null;
     document.querySelectorAll('td.calc-cell').forEach(td => {
       const coord = td.dataset.coord;
       const c = this.cells[coord];
@@ -302,6 +383,39 @@ class CalcWeb {
       }
     });
     this.triggerAutoSave();
+  }
+
+  _evaluateFormulaCell(coord, sheet = this._formulaContextSheet || this.activeSheet) {
+    const cell = this.sheets[sheet]?.[coord];
+    if (!cell || !cell.raw || !cell.raw.startsWith('=')) return cell?.value ?? '';
+    const key = `${sheet}!${coord}`;
+    if (this._formulaCalculated?.has(key)) return cell.value;
+    const cycleStart = this._formulaStack.indexOf(key);
+    if (cycleStart >= 0) {
+      for (const member of this._formulaStack.slice(cycleStart)) this._circularCells.add(member);
+      this._circularCells.add(key);
+      return '#CIRCULAR!';
+    }
+    if (this._formulaStack.length >= 512) {
+      cell.value = '#DEPTH!';
+      this._formulaCalculated.add(key);
+      return cell.value;
+    }
+
+    this._formulaStack.push(key);
+    const previousSheet = this._formulaContextSheet;
+    this._formulaContextSheet = sheet;
+    try {
+      cell.value = this.evalFormula(cell.raw.substring(1));
+    } catch (error) {
+      cell.value = this._circularCells.has(key) ? '#CIRCULAR!' :
+        error instanceof CalcFormulaError ? error.code : '#ERROR!';
+    }
+    this._formulaStack.pop();
+    this._formulaContextSheet = previousSheet;
+    if (this._circularCells.has(key)) cell.value = '#CIRCULAR!';
+    this._formulaCalculated.add(key);
+    return cell.value;
   }
 
   evalFormula(formula) {
@@ -339,6 +453,8 @@ class CalcWeb {
           if (arg.includes(':')) {
             const [start, end] = arg.split(':');
             const rangeValues = this.getRangeValues(start.trim(), end.trim());
+          const errorValue = rangeValues.find(value => typeof value === 'string' && value.startsWith('#'));
+          if (errorValue) throw new CalcFormulaError(errorValue);
             nonEmptyCount += rangeValues.filter(value => value !== '' && value !== undefined && value !== null).length;
             for (const value of rangeValues) {
               if (typeof value === 'number' && Number.isFinite(value)) values.push(value);
@@ -438,11 +554,15 @@ class CalcWeb {
         const base = argList.length > 1 ? Number(this.evalExpr(argList[1])) : 10;
         return Math.log(n) / Math.log(base);
       }
-      if (fn === 'NOW')   return new Date().toISOString().slice(0, 19).replace('T', ' ');
-      if (fn === 'TODAY') return new Date().toISOString().slice(0, 10);
-      if (fn === 'YEAR')  return new Date(String(this.evalExpr(argList[0]))).getFullYear();
-      if (fn === 'MONTH') return new Date(String(this.evalExpr(argList[0]))).getMonth() + 1;
-      if (fn === 'DAY')   return new Date(String(this.evalExpr(argList[0]))).getDate();
+      if (fn === 'NOW') return this._formatLocalDate(new Date(), true);
+      if (fn === 'TODAY') return this._formatLocalDate(new Date(), false);
+      if (['YEAR', 'MONTH', 'DAY'].includes(fn)) {
+        const date = this._dateForFormulaValue(this.evalExpr(argList[0]));
+        if (!date) return '#VALUE!';
+        if (fn === 'YEAR') return date.getFullYear();
+        if (fn === 'MONTH') return date.getMonth() + 1;
+        return date.getDate();
+      }
       if (fn === 'ISERROR') {
         try { const v = this.evalExpr(argList[0]); return (typeof v === 'string' && v.startsWith('#')) ? 'TRUE' : 'FALSE'; }
         catch { return 'TRUE'; }
@@ -453,7 +573,7 @@ class CalcWeb {
         if (rangeStr.includes(':')) {
           const [s, e] = rangeStr.split(':');
           const vals = this.getRangeValues(s.trim(), e.trim());
-          return vals.filter(v => String(v) === criterion).length;
+          return vals.filter(value => this._matchesCriterion(value, criterion)).length;
         }
         return 0;
       }
@@ -467,10 +587,59 @@ class CalcWeb {
           const criteria = this.getRangeValues(rs.trim(), re.trim());
           const sums = this.getRangeValues(ss.trim(), se.trim());
           let total = 0;
-          criteria.forEach((v, i) => { if (String(v) === criterion && typeof sums[i] === 'number') total += sums[i]; });
+          criteria.forEach((value, index) => {
+            if (this._matchesCriterion(value, criterion) && typeof sums[index] === 'number') total += sums[index];
+          });
           return total;
         }
         return 0;
+      }
+
+      const readCriteriaRange = source => {
+        const parts = source.trim().split(':');
+        if (parts.length > 2) return null;
+        const start = this._resolveCellReference(parts[0].trim());
+        const end = start ? this._resolveCellReference((parts[1] || parts[0]).trim(), start.sheet) : null;
+        return start && end && start.sheet === end.sheet
+          ? this.getRangeValues(parts[0].trim(), (parts[1] || parts[0]).trim())
+          : null;
+      };
+      if (fn === 'COUNTIFS') {
+        if (argList.length < 2 || argList.length % 2 !== 0) return '#VALUE!';
+        const ranges = [];
+        const criteria = [];
+        for (let index = 0; index < argList.length; index += 2) {
+          const range = readCriteriaRange(argList[index]);
+          if (!range) return '#VALUE!';
+          ranges.push(range);
+          criteria.push(String(this.evalExpr(argList[index + 1])));
+        }
+        if (ranges.some(range => range.length !== ranges[0].length)) return '#VALUE!';
+        let count = 0;
+        for (let index = 0; index < ranges[0].length; index++) {
+          if (ranges.every((range, criterionIndex) => this._matchesCriterion(range[index], criteria[criterionIndex]))) count++;
+        }
+        return count;
+      }
+      if (fn === 'SUMIFS') {
+        if (argList.length < 3 || (argList.length - 1) % 2 !== 0) return '#VALUE!';
+        const sums = readCriteriaRange(argList[0]);
+        if (!sums) return '#VALUE!';
+        const ranges = [];
+        const criteria = [];
+        for (let index = 1; index < argList.length; index += 2) {
+          const range = readCriteriaRange(argList[index]);
+          if (!range) return '#VALUE!';
+          ranges.push(range);
+          criteria.push(String(this.evalExpr(argList[index + 1])));
+        }
+        if (ranges.some(range => range.length !== sums.length)) return '#VALUE!';
+        let total = 0;
+        for (let index = 0; index < sums.length; index++) {
+          if (ranges.every((range, criterionIndex) => this._matchesCriterion(range[index], criteria[criterionIndex])) &&
+              typeof sums[index] === 'number') total += sums[index];
+        }
+        return total;
       }
 
       if (fn === 'VLOOKUP' && argList.length >= 3) {
@@ -619,9 +788,32 @@ class CalcWeb {
         }
         return '';
       }
+      return CALC_FORMULA_FUNCTIONS.has(fn) ? '#VALUE!' : '#NAME?';
     }
 
     return this.evalExpr(formula.trim());
+  }
+
+  _formatLocalDate(date, includeTime) {
+    const pad = value => String(value).padStart(2, '0');
+    const datePart = `${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    return includeTime ? `${datePart} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` : datePart;
+  }
+
+  _dateForFormulaValue(value) {
+    const source = String(value ?? '').trim();
+    const dateOnly = source.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    let date;
+    if (dateOnly) {
+      const [, year, month, day] = dateOnly.map(Number);
+      date = new Date(0);
+      date.setFullYear(year, month - 1, day);
+      date.setHours(0, 0, 0, 0);
+      if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+    } else {
+      date = new Date(source);
+    }
+    return Number.isFinite(date.getTime()) ? date : null;
   }
 
   // --- SVG Chart Generator (Bar, Line, Pie) ---
@@ -695,24 +887,26 @@ class CalcWeb {
 
   _splitArgs(argStr) {
     // Return index of first top-level comma
-    let depth = 0, firstComma = -1;
+    let depth = 0, firstComma = -1, inString = false;
     for (let i = 0; i < argStr.length; i++) {
       const c = argStr[i];
-      if (c === '(') depth++;
-      else if (c === ')') depth--;
-      else if (c === ',' && depth === 0 && firstComma === -1) firstComma = i;
+      if (c === '"' && !this._isEscapedQuote(argStr, i)) inString = !inString;
+      else if (!inString && c === '(') depth++;
+      else if (!inString && c === ')') depth--;
+      else if (!inString && c === ',' && depth === 0 && firstComma === -1) firstComma = i;
     }
     return [firstComma];
   }
 
   _extractArgs(argStr, _splitResult) {
     // Split by top-level commas
-    const args = []; let depth = 0, start = 0;
+    const args = []; let depth = 0, start = 0, inString = false;
     for (let i = 0; i <= argStr.length; i++) {
       const c = i < argStr.length ? argStr[i] : ',';
-      if (c === '(') depth++;
-      else if (c === ')') depth--;
-      else if (c === ',' && depth === 0) {
+      if (i < argStr.length && c === '"' && !this._isEscapedQuote(argStr, i)) inString = !inString;
+      else if (!inString && c === '(') depth++;
+      else if (!inString && c === ')') depth--;
+      else if (!inString && c === ',' && depth === 0) {
         args.push(argStr.slice(start, i).trim());
         start = i + 1;
       }
@@ -720,15 +914,68 @@ class CalcWeb {
     return args;
   }
 
+  _isEscapedQuote(source, index) {
+    let backslashes = 0;
+    for (let cursor = index - 1; cursor >= 0 && source[cursor] === '\\'; cursor--) backslashes++;
+    return backslashes % 2 === 1;
+  }
+
+  _matchesCriterion(value, criterion) {
+    const source = String(criterion ?? '');
+    const comparison = source.match(/^(<=|>=|<>|!=|=|<|>)(.*)$/s);
+    const operator = comparison ? comparison[1] : '=';
+    const target = comparison ? comparison[2] : source;
+    const numericTarget = target.trim() !== '' && Number.isFinite(Number(target));
+    const numericValue = typeof value === 'number' ||
+      (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)));
+
+    if (comparison && numericTarget && numericValue) {
+      const left = Number(value), right = Number(target);
+      if (operator === '>') return left > right;
+      if (operator === '<') return left < right;
+      if (operator === '>=') return left >= right;
+      if (operator === '<=') return left <= right;
+      if (operator === '<>' || operator === '!=') return left !== right;
+      return left === right;
+    }
+
+    const text = String(value ?? '').toLocaleLowerCase();
+    const expected = target.toLocaleLowerCase();
+    if (!comparison && /[*?~]/.test(target)) {
+      let pattern = '^';
+      for (let index = 0; index < target.length; index++) {
+        const character = target[index];
+        if (character === '~' && index + 1 < target.length) {
+          pattern += target[++index].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        } else if (character === '*') pattern += '.*';
+        else if (character === '?') pattern += '.';
+        else pattern += character.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }
+      return new RegExp(`${pattern}$`, 'iu').test(text);
+    }
+
+    const left = comparison && numericTarget && numericValue ? Number(value) : text;
+    const right = comparison && numericTarget && numericValue ? Number(target) : expected;
+    if (operator === '>') return left > right;
+    if (operator === '<') return left < right;
+    if (operator === '>=') return left >= right;
+    if (operator === '<=') return left <= right;
+    if (operator === '<>' || operator === '!=') return left !== right;
+    return left === right;
+  }
+
   evalExpr(expr) {
     if (!expr || String(expr).trim() === '') return '';
     const source = String(expr).trim();
     if (source.length > 10000) throw new Error('Formula is too long');
+    const resolvedSource = this._resolveFunctionCalls(source);
+    if (resolvedSource !== source) return this.evalExpr(resolvedSource);
     const tokens = [];
     let remaining = source;
-    const tokenPattern = /^(?:\s+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|"(?:\\.|[^"\\])*"|[A-Za-z]{1,4}\d+|TRUE\b|FALSE\b|<=|>=|<>|!=|==|[()+\-*/%^&=<>])/i;
+    const crossSheetReference = /^(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_]*)![A-Za-z]{1,4}\d+/i;
+    const tokenPattern = /^(?:\s+|#(?:DIV\/0|REF|VALUE|NAME|N\/A|NUM|ERROR|CIRCULAR|DEPTH)!|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|"(?:\\.|[^"\\])*"|[A-Za-z]{1,4}\d+|TRUE\b|FALSE\b|<=|>=|<>|!=|==|[()+\-*/%^&=<>])/i;
     while (remaining.length) {
-      const match = remaining.match(tokenPattern);
+      const match = remaining.match(crossSheetReference) || remaining.match(tokenPattern);
       if (!match) throw new Error('Unsupported formula syntax');
       remaining = remaining.slice(match[0].length);
       if (!/^\s+$/.test(match[0])) tokens.push(match[0]);
@@ -739,6 +986,7 @@ class CalcWeb {
     const peek = () => tokens[index];
     const take = () => tokens[index++];
     const numeric = value => {
+      if (typeof value === 'string' && value.startsWith('#')) throw new CalcFormulaError(value);
       const number = Number(value);
       if (!Number.isFinite(number)) throw new Error('Expected a number');
       return number;
@@ -752,6 +1000,7 @@ class CalcWeb {
         return value;
       }
       if (/^"/.test(token)) return JSON.parse(token);
+      if (/^#/.test(token)) return token.toUpperCase();
       if (/^TRUE$/i.test(token)) return true;
       if (/^FALSE$/i.test(token)) return false;
       if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token)) {
@@ -759,32 +1008,35 @@ class CalcWeb {
         if (!Number.isFinite(number)) throw new Error('Invalid numeric value');
         return number;
       }
+      if (/^(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_]*)![A-Za-z]{1,4}\d+$/.test(token)) return this.getCellValue(token);
       if (/^[A-Za-z]{1,4}\d+$/.test(token)) return this.getCellValue(token.toUpperCase());
       throw new Error('Expected a number, text, boolean, or cell reference');
     };
-    const parseUnary = () => {
-      if (peek() === '+') { take(); return numeric(parseUnary()); }
-      if (peek() === '-') { take(); return -numeric(parseUnary()); }
-      return parsePrimary();
-    };
     const parsePower = () => {
-      const left = parseUnary();
+      const left = parsePrimary();
       if (peek() === '^') {
         take();
-        const value = numeric(left) ** numeric(parsePower());
+        const value = numeric(left) ** numeric(parseUnary());
         if (!Number.isFinite(value)) throw new Error('Invalid arithmetic result');
         return value;
       }
       return left;
     };
+    const parseUnary = () => {
+      if (peek() === '+') { take(); return numeric(parseUnary()); }
+      if (peek() === '-') { take(); return -numeric(parseUnary()); }
+      return parsePower();
+    };
     const parseMultiply = () => {
-      let value = parsePower();
+      let value = parseUnary();
       while (['*', '/', '%'].includes(peek())) {
         const operator = take();
-        const right = numeric(parsePower());
+        const right = numeric(parseUnary());
         if (operator === '*') value = numeric(value) * right;
-        else if (operator === '/') value = numeric(value) / right;
-        else value = numeric(value) % right;
+        else if (operator === '/' || operator === '%') {
+          if (right === 0) throw new CalcFormulaError('#DIV/0!');
+          value = operator === '/' ? numeric(value) / right : numeric(value) % right;
+        }
         if (!Number.isFinite(value)) throw new Error('Invalid arithmetic result');
       }
       return value;
@@ -827,9 +1079,56 @@ class CalcWeb {
     return result;
   }
 
+  _resolveFunctionCalls(expression) {
+    let resolved = expression;
+    for (let replacementCount = 0; replacementCount < 100; replacementCount++) {
+      let inString = false;
+      let replacement = null;
+      for (let index = 0; index < resolved.length; index++) {
+        const character = resolved[index];
+        if (character === '"' && resolved[index - 1] !== '\\') {
+          if (inString && resolved[index + 1] === '"') { index++; continue; }
+          inString = !inString;
+          continue;
+        }
+        if (inString || !/[A-Za-z]/.test(character) || (index > 0 && /[A-Za-z0-9_]/.test(resolved[index - 1]))) continue;
+        const match = resolved.slice(index).match(/^([A-Za-z][A-Za-z0-9_]*)\s*\(/);
+        if (!match || !CALC_FORMULA_FUNCTIONS.has(match[1].toUpperCase())) continue;
+        const open = index + match[0].lastIndexOf('(');
+        let depth = 0;
+        let quoted = false;
+        let close = -1;
+        for (let cursor = open; cursor < resolved.length; cursor++) {
+          const current = resolved[cursor];
+          if (current === '"' && resolved[cursor - 1] !== '\\') {
+            if (quoted && resolved[cursor + 1] === '"') { cursor++; continue; }
+            quoted = !quoted;
+          } else if (!quoted && current === '(') depth++;
+          else if (!quoted && current === ')' && --depth === 0) { close = cursor; break; }
+        }
+        if (close < 0) continue;
+        const call = resolved.slice(index, close + 1);
+        const value = this.evalFormula(call);
+        let literal;
+        if (typeof value === 'number' && Number.isFinite(value)) literal = String(value);
+        else if (typeof value === 'boolean') literal = value ? 'TRUE' : 'FALSE';
+        else if (typeof value === 'string') literal = value.startsWith('#') ? value : JSON.stringify(value);
+        else literal = '""';
+        replacement = resolved.slice(0, index) + literal + resolved.slice(close + 1);
+        break;
+      }
+      if (replacement === null) return resolved;
+      resolved = replacement;
+    }
+    throw new Error('Formula contains too many nested function calls');
+  }
+
   getRangeValues(start, end) {
-    const s = this.parseCoord(start);
-    const e = this.parseCoord(end);
+    const startReference = this._resolveCellReference(start);
+    const endReference = startReference ? this._resolveCellReference(end, startReference.sheet) : null;
+    if (!startReference || !endReference || startReference.sheet !== endReference.sheet) return [];
+    const s = this.parseCoord(startReference.coord);
+    const e = this.parseCoord(endReference.coord);
     if (!s || !e) return [];
     const [r1, c1] = s, [r2, c2] = e;
     const minR = Math.min(r1, r2), maxR = Math.max(r1, r2);
@@ -837,7 +1136,7 @@ class CalcWeb {
     const values = [];
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
-        values.push(this.getCellValue(`${this.colName(c)}${r}`));
+        values.push(this.getCellValue(`${this.colName(c)}${r}`, startReference.sheet));
       }
     }
     return values;
@@ -1106,6 +1405,8 @@ class CalcWeb {
     if (parsedRows.length > 10000) return false;
     const maxCols = parsedRows.reduce((max, row) => Math.max(max, row.length), 15);
     if (maxCols > 1000 || Math.max(30, parsedRows.length) * maxCols > 50000) return false;
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = `sheet_${uniqueId}`;
     this.sheets = { Sheet1: {} };
     this.activeSheet = 'Sheet1';
     this.cellFormats = {};
@@ -1191,7 +1492,8 @@ class CalcWeb {
     this.cellFormats = cellFormats;
     this.dataValidations = {};
     this.title = typeof data.title === 'string' && data.title ? data.title.slice(0, 1000) : 'Untitled Spreadsheet';
-    this.docId = typeof data.id === 'string' && data.id ? data.id : `sheet_${Date.now()}`;
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = typeof data.id === 'string' && data.id ? data.id : `sheet_${uniqueId}`;
     this.renderGrid();
     this._renderSheetTabs();
     this.recalculateAll();

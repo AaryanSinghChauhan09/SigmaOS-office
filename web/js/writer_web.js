@@ -799,6 +799,10 @@ class WriterWeb {
     const html = typeof doc.htmlContent === 'string' ? doc.htmlContent : doc.html;
     if (html !== undefined && (typeof html !== 'string' || html.length > 5_000_000)) return false;
     if (typeof doc.id === 'string' && doc.id.length > 0 && doc.id.length <= 100) this.docId = doc.id;
+    else {
+      const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      this.docId = `doc_${uniqueId}`;
+    }
     if (typeof doc.title === 'string' && doc.title) this.title = doc.title.slice(0, 1000);
     if (html) {
       this.editor.replaceChildren(this.sanitizeDocumentHTML(html));
@@ -850,10 +854,27 @@ class WriterWeb {
     return this.editor.innerText;
   }
 
-  clearDocument() {
+  async clearDocument() {
+    const hasContent = Boolean(this.editor.innerText.trim() ||
+      this.editor.querySelector('img,table,hr,ul,ol,blockquote,pre,h1,h2,h3,h4')) ||
+      (this.editor.innerHTML.trim() !== '' && this.editor.innerHTML !== '<p><br></p>');
+    let existingDocument = null;
+    if (window.storageEngine) {
+      try { existingDocument = await window.storageEngine.getDocument(this.docId); }
+      catch (error) { console.error('Current Writer document could not be checked before creating a new document:', error); }
+    }
+    if (this._saveTimer || hasContent || existingDocument) {
+      const saved = await this.triggerAutoSave(true);
+      if (!saved && !window.confirm('The current document could not be saved. Create a new document anyway? The current edits may be lost.')) return false;
+    }
+    const uniqueId = globalThis.crypto?.randomUUID?.() || `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    this.docId = `doc_${uniqueId}`;
+    this.title = 'Untitled Document';
+    this._versions = [];
     this.editor.innerHTML = '<p><br></p>';
     this.updateStats();
     this.triggerAutoSave();
+    return true;
   }
 
   print() {
@@ -866,16 +887,51 @@ class WriterWeb {
     }
   }
 
-  captureVersion(label = null) {
+  async captureVersion(label = null) {
     const tag = label || `v${this._versions ? this._versions.length + 1 : 1} – ${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
     if (!this._versions) this._versions = [];
-    this._versions.push({ tag, html: this.editor.innerHTML, ts: Date.now() });
+    const version = { tag, html: this.editor.innerHTML, title: this.title, ts: Date.now() };
+    this._versions.push(version);
     if (this._versions.length > 20) this._versions.shift();
+    if (window.storageEngine) {
+      try {
+        await window.storageEngine.createSnapshot(this.docId, tag, { html: version.html, title: version.title });
+        const snapshots = await window.storageEngine.listSnapshots(this.docId);
+        for (const snapshot of snapshots.slice(20)) await window.storageEngine.deleteSnapshot(snapshot.revId);
+        this._versions = snapshots.slice(0, 20).reverse().map(snapshot => ({
+          tag: snapshot.label,
+          html: snapshot.data?.html || '',
+          title: snapshot.data?.title || this.title,
+          ts: snapshot.timestamp,
+          revId: snapshot.revId
+        }));
+      } catch (error) {
+        console.error('Writer version save failed:', error);
+        window.sigmaApp?.showNotification('Writer version could not be saved locally', 'info');
+        return false;
+      }
+    }
     window.sigmaApp && window.sigmaApp.showNotification(`Version "${tag}" saved`, 'success');
     return tag;
   }
 
-  showVersionHistory() {
+  async showVersionHistory() {
+    if (window.storageEngine) {
+      try {
+        const snapshots = await window.storageEngine.listSnapshots(this.docId);
+        this._versions = snapshots.slice(0, 20).reverse().map(snapshot => ({
+          tag: snapshot.label,
+          html: snapshot.data?.html || '',
+          title: snapshot.data?.title || this.title,
+          ts: snapshot.timestamp,
+          revId: snapshot.revId
+        }));
+      } catch (error) {
+        console.error('Writer version history load failed:', error);
+        window.sigmaApp?.showNotification('Writer version history could not be loaded', 'info');
+        return;
+      }
+    }
     if (!this._versions || this._versions.length === 0) {
       window.sigmaApp && window.sigmaApp.showNotification('No saved versions yet. Use "📷 Snapshot" to save one.', 'info');
       return;
@@ -916,11 +972,12 @@ class WriterWeb {
       </div>`);
   }
 
-  _restoreVersion(idx) {
+  async _restoreVersion(idx) {
     const v = this._versions[idx];
     if (!v) return;
-    this.captureVersion('Before restore');
-    this.editor.innerHTML = v.html;
+    if (!await this.captureVersion('Before restore')) return;
+    this.title = v.title || this.title;
+    this.editor.replaceChildren(this.sanitizeDocumentHTML(v.html));
     this.updateStats();
     this.triggerAutoSave();
     document.getElementById('writer-version-modal')?.remove();

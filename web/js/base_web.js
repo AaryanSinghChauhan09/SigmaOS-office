@@ -44,9 +44,25 @@ class BaseWeb {
   }
 
   // --- Table Operations ---
+  _isSafeIdentifier(value) {
+    return typeof value === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(value) &&
+      !['__proto__', 'constructor', 'prototype'].includes(value);
+  }
+
+  _hasDuplicatePrimaryKey(table, candidate, excludeIndex = -1) {
+    const primaryKey = table.columns.find(column => column.primaryKey);
+    if (!primaryKey) return false;
+    const value = candidate[primaryKey.name];
+    return table.rows.some((row, index) => index !== excludeIndex &&
+      String(row[primaryKey.name] ?? '') === String(value ?? ''));
+  }
+
   createTable(name, columns = null) {
     const tableName = (name || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
-    if (!tableName) return;
+    if (!this._isSafeIdentifier(tableName)) {
+      window.sigmaApp?.showNotification('Table name must be 1–64 letters, digits, or underscores and start with a letter', 'info');
+      return;
+    }
     if (this.tables[tableName]) {
       window.sigmaApp && window.sigmaApp.showNotification('Table already exists', 'info');
       return;
@@ -82,12 +98,17 @@ class BaseWeb {
   addColumn(name, type = 'TEXT') {
     const colName = (name || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
     const table = this.tables[this.activeTable];
-    if (!colName || !table) return;
+    if (!this._isSafeIdentifier(colName) || !table) return;
+    const columnType = String(type || 'TEXT').toUpperCase();
+    if (!['INTEGER', 'REAL', 'TEXT', 'BOOLEAN', 'DATE'].includes(columnType)) {
+      window.sigmaApp?.showNotification('Column type must be INTEGER, REAL, TEXT, BOOLEAN, or DATE', 'info');
+      return;
+    }
     if (table.columns.some(c => c.name === colName)) return;
-    table.columns.push({ name: colName, type: type.toUpperCase(), primaryKey: false });
+    table.columns.push({ name: colName, type: columnType, primaryKey: false });
     // Default value for existing rows
     table.rows.forEach(r => {
-      r[colName] = type === 'INTEGER' || type === 'REAL' ? 0 : type === 'BOOLEAN' ? false : '';
+      r[colName] = columnType === 'INTEGER' || columnType === 'REAL' ? 0 : columnType === 'BOOLEAN' ? false : '';
     });
     this.render();
     this.triggerAutoSave();
@@ -107,9 +128,14 @@ class BaseWeb {
         }
       }
     });
+    if (this._hasDuplicatePrimaryKey(table, newRow)) {
+      window.sigmaApp?.showNotification('That primary key is already in use', 'info');
+      return false;
+    }
     table.rows.push(newRow);
     this.render();
     this.triggerAutoSave();
+    return true;
   }
 
   deleteRow(index) {
@@ -124,11 +150,15 @@ class BaseWeb {
     const table = this.tables[this.activeTable];
     if (!table || !table.rows[rowIndex]) return;
     const col = table.columns.find(c => c.name === colName);
+    if (!col) return;
     let parsedVal = value;
-    if (col) {
-      if (col.type === 'INTEGER') parsedVal = parseInt(value) || 0;
-      else if (col.type === 'REAL') parsedVal = parseFloat(value) || 0.0;
-      else if (col.type === 'BOOLEAN') parsedVal = String(value).toLowerCase() === 'true';
+    if (col.type === 'INTEGER') parsedVal = parseInt(value) || 0;
+    else if (col.type === 'REAL') parsedVal = parseFloat(value) || 0.0;
+    else if (col.type === 'BOOLEAN') parsedVal = String(value).toLowerCase() === 'true';
+    if (col.primaryKey && this._hasDuplicatePrimaryKey(table, { ...table.rows[rowIndex], [colName]: parsedVal }, rowIndex)) {
+      window.sigmaApp?.showNotification('That primary key is already in use', 'info');
+      this.render();
+      return;
     }
     table.rows[rowIndex][colName] = parsedVal;
     this.triggerAutoSave();
@@ -217,17 +247,16 @@ class BaseWeb {
 
       const tableEntries = Object.entries(data.tables);
       if (tableEntries.length === 0 || tableEntries.length > 100) return false;
-      const safeTables = {};
+      const safeTables = Object.create(null);
       const allowedTypes = new Set(['INTEGER', 'REAL', 'TEXT', 'BOOLEAN', 'DATE']);
       for (const [tableName, source] of tableEntries) {
-        if (!/^[a-z][a-z0-9_]{0,63}$/.test(tableName) || !source || typeof source !== 'object' ||
+        if (!this._isSafeIdentifier(tableName) || !source || typeof source !== 'object' ||
             !Array.isArray(source.columns) || source.columns.length === 0 || source.columns.length > 250 ||
             !Array.isArray(source.rows) || source.rows.length > 5000) return false;
         const columnNames = new Set();
         const columns = [];
         for (const column of source.columns) {
-          if (!column || typeof column !== 'object' || typeof column.name !== 'string' ||
-              !/^[a-z][a-z0-9_]{0,63}$/.test(column.name) || columnNames.has(column.name)) return false;
+          if (!column || typeof column !== 'object' || !this._isSafeIdentifier(column.name) || columnNames.has(column.name)) return false;
           columnNames.add(column.name);
           const type = typeof column.type === 'string' ? column.type.toUpperCase() : 'TEXT';
           columns.push({
@@ -457,9 +486,16 @@ class BaseWeb {
       rowObj[col] = val;
     });
     if (rowIdx < table.rows.length) {
+      if (this._hasDuplicatePrimaryKey(table, rowObj, rowIdx)) {
+        window.sigmaApp?.showNotification('That primary key is already in use', 'info');
+        return;
+      }
       table.rows[rowIdx] = rowObj;
     } else {
-      this.insertRow(rowObj);
+      if (!this.insertRow(rowObj)) return;
+      document.getElementById('base-form-modal')?.remove();
+      window.sigmaApp?.showNotification('Record saved via form', 'success');
+      return;
     }
     this.render();
     this.triggerAutoSave();
@@ -551,20 +587,264 @@ class BaseWeb {
     this.render();
   }
 
+  _splitSQLList(source) {
+    const parts = [];
+    let current = '';
+    let quote = '';
+    for (let index = 0; index < source.length; index++) {
+      const character = source[index];
+      if (quote) {
+        current += character;
+        if (character === quote && source[index + 1] === quote) current += source[++index];
+        else if (character === quote) quote = '';
+      } else if (character === "'" || character === '"') {
+        quote = character;
+        current += character;
+      } else if (character === ',') {
+        parts.push(current.trim());
+        current = '';
+      } else current += character;
+    }
+    if (quote) throw new Error('SQL contains an unclosed string literal');
+    parts.push(current.trim());
+    return parts;
+  }
+
+  _splitSQLKeyword(source, keyword) {
+    const parts = [];
+    let start = 0;
+    let quote = '';
+    for (let index = 0; index < source.length; index++) {
+      const character = source[index];
+      if (quote) {
+        if (character === quote && source[index + 1] === quote) index++;
+        else if (character === quote) quote = '';
+        continue;
+      }
+      if (character === "'" || character === '"') { quote = character; continue; }
+      if ((index === 0 || /\s/.test(source[index - 1])) &&
+          source.slice(index, index + keyword.length).toUpperCase() === keyword &&
+          (index + keyword.length === source.length || /\s/.test(source[index + keyword.length]))) {
+        parts.push(source.slice(start, index).trim());
+        start = index + keyword.length;
+        index += keyword.length - 1;
+      }
+    }
+    parts.push(source.slice(start).trim());
+    return parts;
+  }
+
+  _findSQLKeyword(source, keyword) {
+    let quote = '';
+    for (let index = 0; index <= source.length - keyword.length; index++) {
+      const character = source[index];
+      if (quote) {
+        if (character === quote && source[index + 1] === quote) index++;
+        else if (character === quote) quote = '';
+        continue;
+      }
+      if (character === "'" || character === '"') { quote = character; continue; }
+      if ((index === 0 || /\s/.test(source[index - 1])) &&
+          source.slice(index, index + keyword.length).toUpperCase() === keyword &&
+          (index + keyword.length === source.length || /\s/.test(source[index + keyword.length]))) return index;
+    }
+    return -1;
+  }
+
+  _parseSQLLiteral(source) {
+    const value = source.trim();
+    if (/^NULL$/i.test(value)) return null;
+    if (/^(?:TRUE|FALSE)$/i.test(value)) return /^TRUE$/i.test(value);
+    if (/^'(?:[^']|'')*'$/.test(value)) return value.slice(1, -1).replace(/''/g, "'");
+    if (/^"(?:[^"]|"")*"$/.test(value)) return value.slice(1, -1).replace(/""/g, '"');
+    if (/^[+-]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:e[+-]?\d+)?$/i.test(value)) {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+    }
+    throw new Error(`Unsupported SQL value: ${value.slice(0, 80)}`);
+  }
+
+  _sqlValueForColumn(value, column) {
+    if (value === null) return null;
+    if (column.type === 'INTEGER') {
+      const number = Number(value);
+      if (Number.isSafeInteger(number)) return number;
+      throw new Error(`Column '${column.name}' requires an integer`);
+    }
+    if (column.type === 'REAL') {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+      throw new Error(`Column '${column.name}' requires a number`);
+    }
+    if (column.type === 'BOOLEAN') {
+      if (typeof value === 'boolean') return value;
+      if (value === 1 || value === '1') return true;
+      if (value === 0 || value === '0') return false;
+      throw new Error(`Column '${column.name}' requires TRUE or FALSE`);
+    }
+    return String(value);
+  }
+
+  _sqlPredicate(where, table) {
+    if (where.length > 2000) throw new Error('SQL WHERE clause is too long');
+    const groups = this._splitSQLKeyword(where, 'OR').map(group =>
+      this._splitSQLKeyword(group, 'AND').map(condition => this._sqlAtomicPredicate(condition, table))
+    );
+    if (groups.some(group => group.length === 0)) throw new Error('SQL WHERE clause contains an empty condition');
+    return row => groups.some(group => group.every(predicate => predicate(row)));
+  }
+
+  _sqlAtomicPredicate(where, table) {
+    const match = where.match(/^\s*([a-z][a-z0-9_]*)\s*(IS\s+NOT\s+NULL|IS\s+NULL|>=|<=|<>|!=|=|>|<|LIKE)\s*(.*?)\s*$/i);
+    if (!match) throw new Error('Supported WHERE form: column operator literal');
+    const [, columnName, rawOperator, rawValue] = match;
+    const column = table.columns.find(item => item.name === columnName.toLowerCase());
+    if (!column) throw new Error(`Column '${columnName}' not found`);
+    const operator = rawOperator.toUpperCase().replace(/\s+/g, ' ');
+    if (operator === 'IS NULL') return row => row[column.name] === null || row[column.name] === undefined || row[column.name] === '';
+    if (operator === 'IS NOT NULL') return row => row[column.name] !== null && row[column.name] !== undefined && row[column.name] !== '';
+    const value = this._parseSQLLiteral(rawValue);
+    if (operator === 'LIKE') {
+      if (typeof value !== 'string') throw new Error('LIKE requires a quoted text value');
+      const pattern = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+      const expression = new RegExp(`^${pattern}$`, 'i');
+      return row => expression.test(String(row[column.name] ?? ''));
+    }
+    return row => {
+      const current = row[column.name];
+      if (current === null || current === undefined || value === null) return false;
+      const numeric = typeof current === 'number' && typeof value === 'number';
+      const left = numeric ? current : String(current).toLowerCase();
+      const right = numeric ? value : String(value).toLowerCase();
+      if (operator === '=' || operator === '==') return left === right;
+      if (operator === '!=' || operator === '<>') return left !== right;
+      if (operator === '>') return left > right;
+      if (operator === '<') return left < right;
+      if (operator === '>=') return left >= right;
+      return left <= right;
+    };
+  }
+
+  _executeSQLMutation(statement) {
+    if (statement.length > 100000) throw new Error('SQL statement exceeds the 100 KB limit');
+    const sql = statement.replace(/;\s*$/, '').trim();
+    const insertMatch = sql.match(/^INSERT\s+INTO\s+([a-z][a-z0-9_]*)(?:\s*\(([^)]*)\))?\s+VALUES\s*\((.*)\)$/i);
+    if (insertMatch) {
+      const [, tableName, columnList, valuesText] = insertMatch;
+      const table = this._isSafeIdentifier(tableName.toLowerCase()) ? this.tables[tableName.toLowerCase()] : null;
+      if (!table) throw new Error(`Table '${tableName}' not found`);
+      if (table.rows.length >= 5000) throw new Error('Table reached its 5,000 row limit');
+      const columns = columnList
+        ? this._splitSQLList(columnList).map(name => table.columns.find(column => column.name === name.toLowerCase()))
+        : table.columns;
+      if (columns.some(column => !column) || new Set(columns.map(column => column.name)).size !== columns.length) {
+        throw new Error('INSERT contains an unknown or duplicate column');
+      }
+      const values = this._splitSQLList(valuesText).map(value => this._parseSQLLiteral(value));
+      if (columns.length !== values.length) throw new Error('INSERT column and value counts differ');
+      const row = {};
+      columns.forEach((column, index) => { row[column.name] = this._sqlValueForColumn(values[index], column); });
+      table.columns.forEach(column => {
+        if (row[column.name] === undefined) {
+          if (column.primaryKey && column.type === 'INTEGER') {
+            row[column.name] = table.rows.reduce((max, current) => Math.max(max, Number(current[column.name]) || 0), 0) + 1;
+          } else row[column.name] = column.type === 'BOOLEAN' ? false : column.type === 'INTEGER' || column.type === 'REAL' ? 0 : '';
+        }
+      });
+      const primaryKey = table.columns.find(column => column.primaryKey);
+      if (primaryKey && table.rows.some(current => current[primaryKey.name] === row[primaryKey.name])) {
+        throw new Error(`Duplicate primary key in '${primaryKey.name}'`);
+      }
+      table.rows.push(row);
+      return { message: '1 row inserted', affected: 1 };
+    }
+
+    const deleteMatch = sql.match(/^DELETE\s+FROM\s+([a-z][a-z0-9_]*)\s+WHERE\s+([\s\S]+)$/i);
+    if (deleteMatch) {
+      const [, tableName, where] = deleteMatch;
+      const table = this._isSafeIdentifier(tableName.toLowerCase()) ? this.tables[tableName.toLowerCase()] : null;
+      if (!table) throw new Error(`Table '${tableName}' not found`);
+      const matches = this._sqlPredicate(where, table);
+      const remaining = table.rows.filter(row => !matches(row));
+      const affected = table.rows.length - remaining.length;
+      table.rows = remaining;
+      return { message: `${affected} row${affected === 1 ? '' : 's'} deleted`, affected };
+    }
+
+    const updateMatch = sql.match(/^UPDATE\s+([a-z][a-z0-9_]*)\s+SET\s+([\s\S]+)$/i);
+    if (updateMatch) {
+      const [, tableName, setAndWhere] = updateMatch;
+      const whereIndex = this._findSQLKeyword(setAndWhere, 'WHERE');
+      if (whereIndex < 0) throw new Error('UPDATE requires a WHERE clause');
+      const setText = setAndWhere.slice(0, whereIndex).trim();
+      const whereText = setAndWhere.slice(whereIndex + 'WHERE'.length).trim();
+      const table = this._isSafeIdentifier(tableName.toLowerCase()) ? this.tables[tableName.toLowerCase()] : null;
+      if (!table) throw new Error(`Table '${tableName}' not found`);
+      const assignments = this._splitSQLList(setText).map(part => {
+        const assignment = part.match(/^\s*([a-z][a-z0-9_]*)\s*=\s*([\s\S]+)$/i);
+        if (!assignment) throw new Error('UPDATE assignments must use column = literal');
+        const column = table.columns.find(item => item.name === assignment[1].toLowerCase());
+        if (!column) throw new Error(`Column '${assignment[1]}' not found`);
+        return [column, this._sqlValueForColumn(this._parseSQLLiteral(assignment[2]), column)];
+      });
+      if (new Set(assignments.map(([column]) => column.name)).size !== assignments.length) {
+        throw new Error('UPDATE contains a duplicate column');
+      }
+      const matches = this._sqlPredicate(whereText, table);
+      const changed = table.rows.filter(matches).map(row => ({
+        original: row,
+        updated: { ...row, ...Object.fromEntries(assignments.map(([column, value]) => [column.name, value])) }
+      }));
+      const primaryKey = table.columns.find(column => column.primaryKey);
+      if (primaryKey) {
+        for (let index = 0; index < changed.length; index++) {
+          const key = changed[index].updated[primaryKey.name];
+          if (table.rows.some(row => !matches(row) && row[primaryKey.name] === key) ||
+              changed.some((row, other) => other !== index && row.updated[primaryKey.name] === key)) {
+            throw new Error(`UPDATE would create a duplicate primary key in '${primaryKey.name}'`);
+          }
+        }
+      }
+      let updateIndex = 0;
+      table.rows = table.rows.map(row => matches(row) ? changed[updateIndex++].updated : row);
+      return { message: `${changed.length} row${changed.length === 1 ? '' : 's'} updated`, affected: changed.length };
+    }
+    return null;
+  }
+
   querySQL(sqlStr) {
     const raw = (sqlStr || this.sqlInputText || '').trim();
     this.sqlInputText = raw;
     if (!raw) return [];
+    if (raw.length > 100000) {
+      window.sigmaApp?.showNotification('SQL statement exceeds the 100 KB limit', 'info');
+      return [];
+    }
+
+    try {
+      const mutation = this._executeSQLMutation(raw);
+      if (mutation) {
+        this.queryResults = { columns: ['Result'], rows: [{ Result: mutation.message }] };
+        this.render();
+        if (mutation.affected) this.triggerAutoSave();
+        window.sigmaApp && window.sigmaApp.showNotification(mutation.message, 'success');
+        return mutation;
+      }
+    } catch (error) {
+      window.sigmaApp && window.sigmaApp.showNotification(error.message || 'SQL statement could not be executed', 'info');
+      return [];
+    }
 
     // Simple parser: SELECT [cols] FROM [table] [WHERE col op val] [ORDER BY col [ASC|DESC]] [LIMIT n]
-    const selectMatch = raw.match(/SELECT\s+(.+?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+(.+?))?(?:\s+LIMIT\s+(\d+))?$/i);
+    const selectMatch = raw.replace(/;\s*$/, '').match(/SELECT\s+(.+?)\s+FROM\s+([a-zA-Z0-9_]+)(?:\s+WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+(.+?))?(?:\s+LIMIT\s+(\d+))?$/i);
     if (!selectMatch) {
-      window.sigmaApp && window.sigmaApp.showNotification('SQL syntax error (Only SELECT is supported)', 'info');
+      window.sigmaApp && window.sigmaApp.showNotification('SQL supports SELECT, INSERT, UPDATE, and DELETE statements', 'info');
       return [];
     }
 
     const [, colsPart, tableName, wherePart, orderPart, limitPart] = selectMatch;
-    const table = this.tables[tableName.toLowerCase()];
+    const normalizedTableName = tableName.toLowerCase();
+    const table = this._isSafeIdentifier(normalizedTableName) ? this.tables[normalizedTableName] : null;
     if (!table) {
       window.sigmaApp && window.sigmaApp.showNotification(`Table '${tableName}' not found`, 'info');
       return [];
@@ -574,25 +854,22 @@ class BaseWeb {
 
     // Filter WHERE
     if (wherePart) {
-      const wMatch = wherePart.match(/([a-zA-Z0-9_]+)\s*(=|!=|>|<|LIKE)\s*['"]?([^'"]+)['"]?/i);
-      if (wMatch) {
-        const [, col, op, val] = wMatch;
-        rows = rows.filter(r => {
-          const cv = r[col];
-          if (op === '=') return String(cv).toLowerCase() === val.toLowerCase();
-          if (op === '!=') return String(cv).toLowerCase() !== val.toLowerCase();
-          if (op === '>') return parseFloat(cv) > parseFloat(val);
-          if (op === '<') return parseFloat(cv) < parseFloat(val);
-          if (op.toUpperCase() === 'LIKE') return String(cv).toLowerCase().includes(val.replace(/%/g, '').toLowerCase());
-          return true;
-        });
+      try { rows = rows.filter(this._sqlPredicate(wherePart, table)); }
+      catch (error) {
+        window.sigmaApp?.showNotification(error.message || 'Unsupported SQL WHERE clause', 'info');
+        return [];
       }
     }
 
     // ORDER BY
     if (orderPart) {
-      const [orderCol, dir] = orderPart.trim().split(/\s+/);
-      const isDesc = dir && dir.toUpperCase() === 'DESC';
+      const order = orderPart.trim().match(/^([a-z][a-z0-9_]*)(?:\s+(ASC|DESC))?$/i);
+      if (!order || !table.columns.some(column => column.name === order[1].toLowerCase())) {
+        window.sigmaApp?.showNotification('ORDER BY requires a known column and optional ASC or DESC', 'info');
+        return [];
+      }
+      const orderCol = order[1].toLowerCase();
+      const isDesc = order[2]?.toUpperCase() === 'DESC';
       rows.sort((a, b) => {
         const va = a[orderCol], vb = b[orderCol];
         const na = parseFloat(va), nb = parseFloat(vb);
@@ -612,6 +889,11 @@ class BaseWeb {
     let columns = table.columns.map(c => c.name);
     if (colsPart.trim() !== '*') {
       const reqCols = colsPart.split(',').map(c => c.trim());
+      if (reqCols.some(column => !table.columns.some(item => item.name === column.toLowerCase()))) {
+        window.sigmaApp?.showNotification('SELECT contains an unknown column', 'info');
+        return [];
+      }
+      for (let index = 0; index < reqCols.length; index++) reqCols[index] = reqCols[index].toLowerCase();
       columns = reqCols;
       rows = rows.map(r => {
         const rowObj = {};
@@ -640,57 +922,60 @@ class BaseWeb {
 
   // --- CSV Import ---
   importCSV(csvText, newTableName = 'imported_data') {
-    if (!csvText || !csvText.trim()) return;
-    const lines = csvText.trim().split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length < 2) return;
-
-    const parseLine = (line) => {
-      const res = []; let inQ = false, cur = '';
-      for (let i = 0; i < line.length; i++) {
-        const c = line[i];
-        if (c === '"') {
-          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
-          else inQ = !inQ;
-        } else if (c === ',' && !inQ) {
-          res.push(cur.trim()); cur = '';
-        } else { cur += c; }
-      }
-      res.push(cur.trim());
-      return res;
-    };
-
-    const header = parseLine(lines[0]);
-    const firstRow = parseLine(lines[1]);
-    const columns = header.map((name, i) => {
-      const cleanName = name.replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase() || `col_${i + 1}`;
-      const sampleVal = firstRow[i] || '';
-      let type = 'TEXT';
-      if (/^-?\d+$/.test(sampleVal)) type = 'INTEGER';
-      else if (/^-?\d+\.\d+$/.test(sampleVal)) type = 'REAL';
-      else if (/^(true|false)$/i.test(sampleVal)) type = 'BOOLEAN';
-      return { name: cleanName, type: type, primaryKey: i === 0 };
-    });
-
-    const rows = [];
-    for (let i = 1; i < lines.length; i++) {
-      const vals = parseLine(lines[i]);
-      const row = {};
-      columns.forEach((col, cIdx) => {
-        let rawVal = vals[cIdx] !== undefined ? vals[cIdx] : '';
-        if (col.type === 'INTEGER') row[col.name] = parseInt(rawVal) || 0;
-        else if (col.type === 'REAL') row[col.name] = parseFloat(rawVal) || 0.0;
-        else if (col.type === 'BOOLEAN') row[col.name] = rawVal.toLowerCase() === 'true';
-        else row[col.name] = rawVal;
+    try {
+      const parsed = window.CSVUtils.parse(csvText, {
+        maxRows: 5001, maxColumns: 250, maxFieldLength: 100000, maxTextLength: 25000000
       });
-      rows.push(row);
-    }
+      if (parsed.length < 2) throw new Error('CSV must contain a header and at least one row');
+      const header = parsed[0].map((name, index) =>
+        name.replace(/^\uFEFF/, '').trim().replace(/[^a-zA-Z0-9_]/g, '_').toLowerCase() || `col_${index + 1}`
+      );
+      const columns = header.map((name, index) => {
+        const values = parsed.slice(1).map(row => String(row[index] ?? '').trim()).filter(Boolean);
+        let type = 'TEXT';
+        if (values.length && values.every(value => /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value)))) type = 'INTEGER';
+        else if (values.length && values.every(value => /^-?(?:\d+\.\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value)))) type = 'REAL';
+        else if (values.length && values.every(value => /^(?:true|false)$/i.test(value))) type = 'BOOLEAN';
+        return { name, type, primaryKey: index === 0 };
+      });
+      if (columns.some(column => !this._isSafeIdentifier(column.name)) ||
+          new Set(columns.map(column => column.name)).size !== columns.length) {
+        throw new Error('CSV headers contain invalid or duplicate column names');
+      }
+      if (parsed.slice(1).some(row => row.length > columns.length)) throw new Error('CSV rows contain more values than the header');
 
-    const tName = newTableName.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-    this.tables[tName] = { name: tName, columns, rows };
-    this.activeTable = tName;
-    this.render();
-    this.triggerAutoSave();
-    window.sigmaApp && window.sigmaApp.showNotification(`Imported ${rows.length} rows into '${tName}'`, 'success');
+      const rows = parsed.slice(1).map(values => {
+        const row = {};
+        columns.forEach((column, index) => {
+          const value = String(values[index] ?? '');
+          if (column.type === 'INTEGER') row[column.name] = value.trim() ? Number(value) : 0;
+          else if (column.type === 'REAL') row[column.name] = value.trim() ? Number(value) : 0;
+          else if (column.type === 'BOOLEAN') row[column.name] = value.trim().toLowerCase() === 'true';
+          else row[column.name] = value;
+        });
+        return row;
+      });
+      const primaryKey = columns.find(column => column.primaryKey);
+      if (primaryKey) {
+        const keys = new Set();
+        for (const row of rows) {
+          const key = row[primaryKey.name];
+          if (keys.has(key)) throw new Error(`CSV contains duplicate primary keys in '${primaryKey.name}'`);
+          keys.add(key);
+        }
+      }
+      const tName = String(newTableName || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      if (!this._isSafeIdentifier(tName) || this.tables[tName]) {
+        throw new Error('Imported table name is invalid or already in use');
+      }
+      this.tables[tName] = { name: tName, columns, rows };
+      this.activeTable = tName;
+      this.render();
+      this.triggerAutoSave();
+      window.sigmaApp?.showNotification(`Imported ${rows.length} rows into '${tName}'`, 'success');
+    } catch (error) {
+      window.sigmaApp?.showNotification(error.message || 'CSV import failed', 'info');
+    }
   }
 
   // --- UI Rendering ---
@@ -749,12 +1034,12 @@ class BaseWeb {
                 <tr>
                   <td style="text-align:center; color:var(--text-muted); font-size:11px;">${rIdx + 1}</td>
                   ${table.columns.map(c => `
-                    <td contenteditable="true" onblur="window.baseApp.updateCell(${rIdx}, '${c.name}', this.innerText.trim())">
+                    <td contenteditable="true" onblur="window.baseApp.updateCell(${table.rows.indexOf(r)}, '${c.name}', this.innerText.trim())">
                       ${this._esc(r[c.name] !== undefined ? r[c.name] : '')}
                     </td>
                   `).join('')}
                   <td>
-                    <button class="btn-del-record" onclick="window.baseApp.deleteRow(${rIdx})" title="Delete record">🗑</button>
+                    <button class="btn-del-record" onclick="window.baseApp.deleteRow(${table.rows.indexOf(r)})" title="Delete record">🗑</button>
                   </td>
                 </tr>
               `).join('')}
@@ -799,7 +1084,8 @@ class BaseWeb {
         <div class="base-sql-container">
           <div class="base-sql-editor-box">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <strong style="color:#81c784; font-size:13px;">SQL Query Console</strong>
+              <div><strong style="color:#81c784; font-size:13px;">SQL Console</strong>
+                <div style="color:var(--text-muted);font-size:11px;margin-top:3px;">SELECT, INSERT, UPDATE, DELETE · WHERE supports AND and OR · UPDATE and DELETE require WHERE</div></div>
               <div>
                 <button class="toolbar-btn primary" onclick="window.baseApp.querySQL(document.getElementById('base-sql-input').value)">▶ Run SQL</button>
                 <button class="toolbar-btn" onclick="window.baseApp.exportQueryCSV()">Export CSV</button>
@@ -813,7 +1099,7 @@ class BaseWeb {
               <div class="base-grid-wrap">
                 <table class="base-table">
                   <thead>
-                    <tr>${qCols.map(c => `<th>${c}</th>`).join('')}</tr>
+                    <tr>${qCols.map(c => `<th>${this._esc(c)}</th>`).join('')}</tr>
                   </thead>
                   <tbody>
                     ${qRows.map(r => `
