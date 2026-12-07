@@ -585,6 +585,91 @@ class DrawWeb {
     return new XMLSerializer().serializeToString(this.svg);
   }
 
+  loadSVG(markup) {
+    if (typeof markup !== 'string' || markup.length > 2_000_000) return false;
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(markup, 'image/svg+xml');
+    const root = parsed.documentElement;
+    if (!root || root.localName !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg' || parsed.querySelector('parsererror')) return false;
+
+    const allowedTags = new Set([
+      'defs', 'marker', 'pattern', 'path', 'rect', 'circle', 'ellipse', 'line',
+      'polyline', 'polygon', 'text', 'tspan', 'g'
+    ]);
+    const allowedAttributes = new Set([
+      'id', 'viewBox', 'refX', 'refY', 'markerWidth', 'markerHeight', 'orient',
+      'patternUnits', 'width', 'height', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry',
+      'x1', 'y1', 'x2', 'y2', 'd', 'points', 'fill', 'stroke', 'stroke-width',
+      'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'marker-end',
+      'font-family', 'font-size', 'font-weight', 'text-anchor', 'opacity',
+      'fill-opacity', 'stroke-opacity', 'transform', 'data-sigma-shape',
+      'data-group', 'data-layer', 'data-old-opacity'
+    ]);
+    let elementCount = 0;
+    const isNumberList = value => /^[\d\s.,eE+%-]{1,1000}$/.test(value);
+
+    const sanitizeNode = (node, parentTag = '') => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return parentTag === 'text' || parentTag === 'tspan'
+          ? document.createTextNode(node.nodeValue || '')
+          : null;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== 'http://www.w3.org/2000/svg' ||
+          !allowedTags.has(node.localName) || ++elementCount > 10000) return null;
+
+      const clean = document.createElementNS('http://www.w3.org/2000/svg', node.localName);
+      for (const attribute of Array.from(node.attributes)) {
+        const name = attribute.name;
+        const value = attribute.value;
+        if (!allowedAttributes.has(name) || value.length > 10000) continue;
+        if (name === 'id' && /^[\w:.-]{1,80}$/.test(value)) clean.setAttribute(name, value);
+        else if (['fill', 'stroke'].includes(name) &&
+                 /^(?:#[\da-f]{3,8}|[a-z]{1,24}|rgba?\([\d\s.,%]+\)|url\(#[\w:.-]+\))$/i.test(value)) {
+          clean.setAttribute(name, value);
+        } else if (name === 'marker-end' && /^url\(#[\w:.-]+\)$/.test(value)) clean.setAttribute(name, value);
+        else if (name === 'transform' && /^(?:(?:matrix|translate|scale|rotate|skewX|skewY)\s*\([\d\s.,eE+-]+\)\s*)+$/.test(value)) {
+          clean.setAttribute(name, value);
+        } else if (name === 'd' && /^[MmZzLlHhVvCcSsQqTtAa\d\s.,eE+-]{1,10000}$/.test(value)) clean.setAttribute(name, value);
+        else if (['points', 'viewBox', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'width', 'height', 'refX', 'refY', 'markerWidth', 'markerHeight', 'stroke-width', 'stroke-dasharray', 'font-size', 'opacity', 'fill-opacity', 'stroke-opacity', 'data-old-opacity'].includes(name) && isNumberList(value)) {
+          clean.setAttribute(name, value);
+        } else if (name === 'patternUnits' && ['userSpaceOnUse', 'objectBoundingBox'].includes(value)) clean.setAttribute(name, value);
+        else if (name === 'orient' && ['auto', 'auto-start-reverse'].includes(value)) clean.setAttribute(name, value);
+        else if (name === 'stroke-linecap' && ['butt', 'round', 'square'].includes(value)) clean.setAttribute(name, value);
+        else if (name === 'stroke-linejoin' && ['arcs', 'bevel', 'miter', 'miter-clip', 'round'].includes(value)) clean.setAttribute(name, value);
+        else if (name === 'font-family' && /^[\w ,'-]{1,80}$/.test(value)) clean.setAttribute(name, value);
+        else if (name === 'font-weight' && /^(?:normal|bold|[1-9]00)$/.test(value)) clean.setAttribute(name, value);
+        else if (name === 'text-anchor' && ['start', 'middle', 'end'].includes(value)) clean.setAttribute(name, value);
+        else if (name === 'data-sigma-shape' && value === '1') clean.setAttribute(name, value);
+        else if (name === 'data-group' && value === 'true') clean.setAttribute(name, value);
+        else if (name === 'data-layer' && /^[\w:.-]{0,80}$/.test(value)) clean.setAttribute(name, value);
+      }
+      Array.from(node.childNodes).forEach(child => {
+        const safeChild = sanitizeNode(child, node.localName);
+        if (safeChild) clean.appendChild(safeChild);
+      });
+      return clean;
+    };
+
+    const fragment = document.createDocumentFragment();
+    Array.from(root.childNodes).forEach(child => {
+      const safeChild = sanitizeNode(child);
+      if (safeChild) fragment.appendChild(safeChild);
+    });
+    if (elementCount > 10000) return false;
+    const viewBox = root.getAttribute('viewBox');
+    if (viewBox && isNumberList(viewBox)) {
+      const dimensions = viewBox.trim().split(/[\s,]+/).map(Number);
+      if (dimensions.length === 4 && dimensions.every(Number.isFinite) && dimensions[2] > 0 && dimensions[3] > 0 &&
+          dimensions[2] <= 100000 && dimensions[3] <= 100000) {
+        this.svg.setAttribute('viewBox', dimensions.join(' '));
+      }
+    }
+    this.svg.replaceChildren(fragment);
+    this._syncShapes();
+    this.triggerAutoSave();
+    return true;
+  }
+
   exportPNG() {
     const svgData = this.exportSVG();
     const blob = new Blob([svgData], { type: 'image/svg+xml' });
@@ -650,17 +735,23 @@ class DrawWeb {
   fromVectorCraftJSON(json) {
     try {
       const data = typeof json === 'string' ? JSON.parse(json) : json;
-      if (data.svg) {
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(data.svg, 'image/svg+xml');
-        const svgEl = doc.querySelector('svg');
-        if (svgEl) this.svg.innerHTML = svgEl.innerHTML;
-      }
-      if (data.strokeColor) this.strokeColor = data.strokeColor;
-      if (data.fillColor)   this.fillColor   = data.fillColor;
-      if (data.gridSnap !== undefined) this.gridSnap = data.gridSnap;
+      if (!data || typeof data !== 'object' || data.format !== 'SigmaOS.VectorCraft' || typeof data.svg !== 'string') return false;
+      if (!this.loadSVG(data.svg)) return false;
+      this.title = typeof data.title === 'string' && data.title ? data.title : 'Untitled Drawing';
+      if (typeof data.strokeColor === 'string' && /^#[\da-f]{3,8}$/i.test(data.strokeColor)) this.strokeColor = data.strokeColor;
+      if (typeof data.fillColor === 'string' && /^#[\da-f]{3,8}$/i.test(data.fillColor)) this.fillColor = data.fillColor;
+      if (data.gridSnap !== undefined) this.gridSnap = Boolean(data.gridSnap);
       this._syncShapes();
+      return true;
     } catch (e) { console.error('VectorCraft load error:', e); }
+    return false;
+  }
+
+  loadDocumentObject(doc) {
+    if (!doc || typeof doc !== 'object') return false;
+    if (typeof doc.id === 'string') this.docId = doc.id;
+    if (typeof doc.title === 'string') this.title = doc.title;
+    return typeof doc.svgContent === 'string' ? this.loadSVG(doc.svgContent) : false;
   }
 
   // --- Layer Manager (Illustrator / LibreOffice Draw Layers inspired) ---

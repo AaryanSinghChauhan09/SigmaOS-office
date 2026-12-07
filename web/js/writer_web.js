@@ -111,8 +111,18 @@ class WriterWeb {
   }
 
   insertLink(url, text) {
-    const display = text || url;
-    this.execCommand('insertHTML', `<a href="${url}" target="_blank" rel="noopener noreferrer" style="color:#4dabf7;">${display}</a>`);
+    let safeUrl;
+    try {
+      const parsed = new URL(url, document.baseURI);
+      if (url.startsWith('#') || ['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol)) {
+        safeUrl = url;
+      }
+    } catch (_) { /* Invalid link input is ignored. */ }
+    if (!safeUrl) {
+      window.sigmaApp && window.sigmaApp.showNotification('Use a valid web, email, phone, or in-document link', 'info');
+      return;
+    }
+    this.execCommand('insertHTML', `<a href="${this._esc(safeUrl)}" target="_blank" rel="noopener noreferrer" style="color:#4dabf7;">${this._esc(text || url)}</a>`);
   }
 
   insertImage(dataURL) {
@@ -149,7 +159,7 @@ class WriterWeb {
     const existingFootnotes = this.editor.querySelectorAll('.footnote-ref');
     const fnNum = existingFootnotes.length + 1;
     const fnId = `footnote_${fnNum}`;
-    const fnRefHtml = `<sup class="footnote-ref" style="color:#81c784; font-weight:bold; cursor:pointer;" title="${noteText}"><a href="#${fnId}" style="text-decoration:none; color:inherit;">[${fnNum}]</a></sup>`;
+    const fnRefHtml = `<sup class="footnote-ref" style="color:#81c784; font-weight:bold; cursor:pointer;" title="${this._esc(noteText)}"><a href="#${fnId}" style="text-decoration:none; color:inherit;">[${fnNum}]</a></sup>`;
     this.execCommand('insertHTML', fnRefHtml);
 
     // Append to or create footnotes section at document bottom
@@ -165,7 +175,7 @@ class WriterWeb {
     if (ol) {
       const li = document.createElement('li');
       li.id = fnId;
-      li.innerHTML = `${noteText} <a href="#writer-editor" style="color:#4dabf7; text-decoration:none;">↩</a>`;
+      li.innerHTML = `${this._esc(noteText)} <a href="#writer-editor" style="color:#4dabf7; text-decoration:none;">↩</a>`;
       ol.appendChild(li);
     }
     this.updateStats();
@@ -222,7 +232,7 @@ class WriterWeb {
         container.insertBefore(mdPane, this.editor);
 
         mdPane.addEventListener('input', () => {
-          this.editor.innerHTML = this.markdownToHTML(mdPane.value);
+          this.editor.replaceChildren(this.sanitizeDocumentHTML(this.markdownToHTML(mdPane.value)));
           this.updateStats();
           this.triggerAutoSave();
         });
@@ -288,16 +298,17 @@ class WriterWeb {
 
   // --- Mail Merge & Template Tokens (LibreOffice Writer / OpenOffice inspired) ---
   mailMerge(record = {}) {
-    let content = this.editor.innerHTML;
     let matchCount = 0;
-    for (const [key, val] of Object.entries(record)) {
-      const tokenRegex = new RegExp(`\\{\\{\\s*${key}\\s*\\}\\}`, 'gi');
-      if (tokenRegex.test(content)) {
-        content = content.replace(tokenRegex, String(val));
+    const walker = document.createTreeWalker(this.editor, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+    for (const node of textNodes) {
+      node.nodeValue = node.nodeValue.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (token, key) => {
+        if (!Object.prototype.hasOwnProperty.call(record, key)) return token;
         matchCount++;
-      }
+        return String(record[key]);
+      });
     }
-    this.editor.innerHTML = content;
     this.updateStats();
     this.triggerAutoSave();
     window.sigmaApp && window.sigmaApp.showNotification(`Mail merge: ${matchCount} tokens replaced`, 'success');
@@ -311,14 +322,14 @@ class WriterWeb {
     const borderColor = borderColors[type] || '#4dabf7';
     const bgColor = bgColors[type] || '#182438';
     const html = `<div class="writer-callout" style="border-left: 4px solid ${borderColor}; background-color: ${bgColor}; padding: 12px 16px; margin: 14px 0; border-radius: 4px;">
-      <strong style="color: ${borderColor}; font-size: 13px;">[!${type}]</strong>
-      <p style="margin: 6px 0 0 0; font-size: 14px;">${text}</p>
+      <strong style="color: ${borderColor}; font-size: 13px;">[!${this._esc(type)}]</strong>
+      <p style="margin: 6px 0 0 0; font-size: 14px;">${this._esc(text)}</p>
     </div><p><br></p>`;
     this.execCommand('insertHTML', html);
   }
 
   insertCodeBlock(code = 'fn main() {\n    println!("Hello, SigmaOS!");\n}', lang = 'rust') {
-    const html = `<pre class="writer-code-block" style="background:#11111b; color:#cdd6f4; padding:12px; border-radius:6px; font-family:monospace; font-size:13px; margin:12px 0; overflow-x:auto;"><code>// ${lang}\n${code}</code></pre><p><br></p>`;
+    const html = `<pre class="writer-code-block" style="background:#11111b; color:#cdd6f4; padding:12px; border-radius:6px; font-family:monospace; font-size:13px; margin:12px 0; overflow-x:auto;"><code>// ${this._esc(lang)}\n${this._esc(code)}</code></pre><p><br></p>`;
     this.execCommand('insertHTML', html);
   }
 
@@ -353,12 +364,20 @@ class WriterWeb {
 
   findReplace(findText, replaceText, replaceAll = false) {
     if (!findText) return 0;
-    const content = this.editor.innerHTML;
     const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(escaped, replaceAll ? 'gi' : 'i');
-    const count = (content.match(new RegExp(escaped, 'gi')) || []).length;
-    this.editor.innerHTML = content.replace(re, replaceText);
-    this.triggerAutoSave();
+    const walker = document.createTreeWalker(this.editor, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+    let count = 0;
+    for (const node of textNodes) {
+      if (!replaceAll && count > 0) break;
+      node.nodeValue = node.nodeValue.replace(re, () => {
+        count++;
+        return String(replaceText ?? '');
+      });
+    }
+    if (count) this.triggerAutoSave();
     return count;
   }
 
@@ -699,11 +718,101 @@ class WriterWeb {
     };
   }
 
+  sanitizeDocumentHTML(html) {
+    const allowedTags = new Set([
+      'A', 'B', 'BLOCKQUOTE', 'BR', 'CODE', 'DIV', 'EM', 'H1', 'H2', 'H3', 'H4',
+      'HR', 'I', 'IMG', 'INPUT', 'LI', 'MARK', 'OL', 'P', 'PRE', 'S', 'SPAN',
+      'STRIKE', 'STRONG', 'SUB', 'SUP', 'TABLE', 'TBODY', 'TD', 'TH', 'THEAD',
+      'TR', 'U', 'UL'
+    ]);
+    const blockedTags = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH']);
+    const allowedStyles = new Set([
+      'background', 'background-color', 'border', 'border-left', 'border-radius', 'border-top',
+      'color', 'cursor', 'display', 'font-family', 'font-size', 'font-style', 'font-weight',
+      'height', 'line-height', 'margin', 'margin-top', 'max-width', 'min-width', 'overflow-x',
+      'padding', 'padding-left', 'text-align', 'text-decoration', 'vertical-align', 'white-space', 'width'
+    ]);
+    const template = document.createElement('template');
+    template.innerHTML = String(html || '');
+
+    const cleanNode = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.nodeValue || '');
+      if (node.nodeType !== Node.ELEMENT_NODE) return document.createDocumentFragment();
+      if (blockedTags.has(node.tagName)) return document.createDocumentFragment();
+
+      if (!allowedTags.has(node.tagName)) {
+        const unwrapped = document.createDocumentFragment();
+        Array.from(node.childNodes).forEach(child => unwrapped.appendChild(cleanNode(child)));
+        return unwrapped;
+      }
+
+      const clean = document.createElement(node.tagName.toLowerCase());
+      for (const attribute of Array.from(node.attributes)) {
+        const name = attribute.name.toLowerCase();
+        const value = attribute.value;
+        if (name === 'class' && /^[\w\s-]{1,160}$/.test(value)) {
+          clean.className = value;
+        } else if (name === 'style') {
+          const style = document.createElement('span').style;
+          style.cssText = value;
+          for (let i = style.length - 1; i >= 0; i--) {
+            const property = style[i];
+            const propertyValue = style.getPropertyValue(property);
+            if (!allowedStyles.has(property) || /url\s*\(|expression\s*\(|behavior\s*:|-moz-binding/i.test(propertyValue)) {
+              style.removeProperty(property);
+            }
+          }
+          if (style.length) clean.setAttribute('style', style.cssText);
+        } else if (['title', 'alt', 'colspan', 'rowspan', 'width', 'height'].includes(name)) {
+          clean.setAttribute(name, value.slice(0, 500));
+        } else if (name === 'id' && /^[A-Za-z][\w:-]{0,63}$/.test(value)) {
+          clean.id = value;
+        } else if (name === 'href' && node.tagName === 'A') {
+          try {
+            const url = new URL(value, document.baseURI);
+            if (value.startsWith('#') || ['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+              clean.setAttribute('href', value);
+            }
+          } catch (_) { /* Ignore invalid links in imported content. */ }
+        } else if (name === 'src' && node.tagName === 'IMG' &&
+                   /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(value)) {
+          clean.setAttribute('src', value);
+        } else if (name === 'type' && node.tagName === 'INPUT' && value.toLowerCase() === 'checkbox') {
+          clean.type = 'checkbox';
+        } else if (['checked', 'disabled'].includes(name) && node.tagName === 'INPUT') {
+          clean.setAttribute(name, '');
+        } else if (name === 'contenteditable' && value.toLowerCase() === 'false') {
+          clean.contentEditable = 'false';
+        } else if (name === 'target' && node.tagName === 'A' && value === '_blank') {
+          clean.target = '_blank';
+        }
+      }
+
+      if (node.tagName === 'A' && clean.target === '_blank') clean.rel = 'noopener noreferrer';
+      Array.from(node.childNodes).forEach(child => clean.appendChild(cleanNode(child)));
+      return clean;
+    };
+
+    const fragment = document.createDocumentFragment();
+    Array.from(template.content.childNodes).forEach(child => fragment.appendChild(cleanNode(child)));
+    return fragment;
+  }
+
   loadDocumentObject(doc) {
-    this.docId = doc.id || this.docId;
-    this.title = doc.title || this.title;
-    this.editor.innerHTML = doc.htmlContent || `<p>${doc.plainText || ''}</p>`;
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+    const html = typeof doc.htmlContent === 'string' ? doc.htmlContent : doc.html;
+    if (html !== undefined && (typeof html !== 'string' || html.length > 5_000_000)) return false;
+    if (typeof doc.id === 'string' && doc.id.length > 0 && doc.id.length <= 100) this.docId = doc.id;
+    if (typeof doc.title === 'string' && doc.title) this.title = doc.title.slice(0, 1000);
+    if (html) {
+      this.editor.replaceChildren(this.sanitizeDocumentHTML(html));
+    } else {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = typeof doc.plainText === 'string' ? doc.plainText.slice(0, 5_000_000) : '';
+      this.editor.replaceChildren(paragraph);
+    }
     this.updateStats();
+    return true;
   }
 
   toWordCraftJSON() {

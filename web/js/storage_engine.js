@@ -212,10 +212,13 @@ class OfficeStorageEngine {
             {
               description: 'Office Documents',
               accept: {
-                'application/json': ['.wcf', '.gcf', '.dcf', '.json'],
+                'application/json': ['.wcf', '.gcf', '.dcf', '.vcf', '.dbcf', '.json'],
                 'text/csv': ['.csv'],
                 'text/markdown': ['.md'],
-                'text/plain': ['.txt']
+                'text/plain': ['.txt'],
+                'text/html': ['.html'],
+                'image/svg+xml': ['.svg'],
+                'application/sql': ['.sql']
               }
             }
           ]

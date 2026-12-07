@@ -312,12 +312,12 @@ class CalcWeb {
 
   // --- Formula engine (35+ functions inspired by LibreOffice Calc / Gnumeric) ---
   evalFormula(formula) {
-    let f = formula.trim().toUpperCase();
+    const f = formula.trim();
 
     // Nested function calls: IFERROR(expr, fallback)
-    if (f.startsWith('IFERROR(')) {
+    if (f.toUpperCase().startsWith('IFERROR(')) {
       const inner = f.slice(8, -1);
-      const commaIdx = this._splitArgs(inner)[1];
+      const commaIdx = this._splitArgs(inner)[0];
       if (commaIdx !== -1) {
         const tryExpr = inner.slice(0, commaIdx).trim();
         const fallback = inner.slice(commaIdx + 1).trim();
@@ -329,9 +329,9 @@ class CalcWeb {
       }
     }
 
-    const m = f.match(/^([A-Z]+)\(([\s\S]*)\)$/);
+    const m = f.match(/^([A-Z]+)\(([\s\S]*)\)$/i);
     if (m) {
-      const fn = m[1];
+      const fn = m[1].toUpperCase();
       const argStr = m[2].trim();
 
       // Range functions
@@ -652,6 +652,8 @@ class CalcWeb {
 
   // --- SVG Chart Generator (Bar, Line, Pie) ---
   generateSVGChart(type = 'bar', labelRange = 'A1:A5', dataRange = 'B1:B5', title = 'Spreadsheet Chart') {
+    const escapeSvgText = value => String(value ?? '').slice(0, 2000)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const parseR = (rStr) => {
       if (!rStr.includes(':')) return [];
       const [s, e] = rStr.split(':');
@@ -674,7 +676,7 @@ class CalcWeb {
         const color = colors[i % colors.length];
         inner += `<rect x="${x}" y="${y}" width="${barWidth}" height="${barH}" fill="${color}" rx="3"/>`;
         inner += `<text x="${x + barWidth / 2}" y="${y - 6}" font-size="10" fill="#cdd6f4" text-anchor="middle">${val}</text>`;
-        inner += `<text x="${x + barWidth / 2}" y="${height - padding + 15}" font-size="10" fill="#a6adc8" text-anchor="middle">${labels[i] || ''}</text>`;
+        inner += `<text x="${x + barWidth / 2}" y="${height - padding + 15}" font-size="10" fill="#a6adc8" text-anchor="middle">${escapeSvgText(labels[i] || '')}</text>`;
       });
       // Axis lines
       inner += `<line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#45475a" stroke-width="1"/>`;
@@ -687,7 +689,7 @@ class CalcWeb {
         points.push(`${x},${y}`);
         inner += `<circle cx="${x}" cy="${y}" r="4" fill="#81c784"/>`;
         inner += `<text x="${x}" y="${y - 8}" font-size="10" fill="#cdd6f4" text-anchor="middle">${val}</text>`;
-        inner += `<text x="${x}" y="${height - padding + 15}" font-size="10" fill="#a6adc8" text-anchor="middle">${labels[i] || ''}</text>`;
+        inner += `<text x="${x}" y="${height - padding + 15}" font-size="10" fill="#a6adc8" text-anchor="middle">${escapeSvgText(labels[i] || '')}</text>`;
       });
       inner += `<polyline points="${points.join(' ')}" fill="none" stroke="#81c784" stroke-width="2"/>`;
       inner += `<line x1="${padding}" y1="${height - padding}" x2="${width - padding}" y2="${height - padding}" stroke="#45475a" stroke-width="1"/>`;
@@ -712,7 +714,7 @@ class CalcWeb {
     }
 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="background:#181825; border-radius:8px;">
-      <text x="${width / 2}" y="24" font-size="14" font-weight="bold" fill="#ffffff" text-anchor="middle">${title}</text>
+      <text x="${width / 2}" y="24" font-size="14" font-weight="bold" fill="#ffffff" text-anchor="middle">${escapeSvgText(title)}</text>
       ${inner}
     </svg>`;
   }
@@ -746,19 +748,109 @@ class CalcWeb {
 
   evalExpr(expr) {
     if (!expr || String(expr).trim() === '') return '';
-    // Resolve cell references
-    let exp = String(expr).replace(/\b([A-Z]+\d+)\b/gi, (match) => {
-      const val = this.getCellValue(match.toUpperCase());
-      return typeof val === 'number' ? val : `"${String(val).replace(/"/g, '\\"')}"`;
-    });
-    // Boolean literals
-    exp = exp.replace(/\bTRUE\b/gi, 'true').replace(/\bFALSE\b/gi, 'false');
-    try {
-      // eslint-disable-next-line no-new-func
-      return Function('"use strict"; return (' + exp + ')')();
-    } catch {
-      return '#VALUE!';
+    const source = String(expr).trim();
+    if (source.length > 10000) throw new Error('Formula is too long');
+    const tokens = [];
+    let remaining = source;
+    const tokenPattern = /^(?:\s+|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|"(?:\\.|[^"\\])*"|[A-Za-z]{1,4}\d+|TRUE\b|FALSE\b|<=|>=|<>|!=|==|[()+\-*/%^&=<>])/i;
+    while (remaining.length) {
+      const match = remaining.match(tokenPattern);
+      if (!match) throw new Error('Unsupported formula syntax');
+      remaining = remaining.slice(match[0].length);
+      if (!/^\s+$/.test(match[0])) tokens.push(match[0]);
+      if (tokens.length > 2000) throw new Error('Formula has too many parts');
     }
+
+    let index = 0;
+    const peek = () => tokens[index];
+    const take = () => tokens[index++];
+    const numeric = value => {
+      const number = Number(value);
+      if (!Number.isFinite(number)) throw new Error('Expected a number');
+      return number;
+    };
+    const parsePrimary = () => {
+      const token = take();
+      if (token === undefined) throw new Error('Expected a value');
+      if (token === '(') {
+        const value = parseComparison();
+        if (take() !== ')') throw new Error('Missing closing parenthesis');
+        return value;
+      }
+      if (/^"/.test(token)) return JSON.parse(token);
+      if (/^TRUE$/i.test(token)) return true;
+      if (/^FALSE$/i.test(token)) return false;
+      if (/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token)) {
+        const number = Number(token);
+        if (!Number.isFinite(number)) throw new Error('Invalid numeric value');
+        return number;
+      }
+      if (/^[A-Za-z]{1,4}\d+$/.test(token)) return this.getCellValue(token.toUpperCase());
+      throw new Error('Expected a number, text, boolean, or cell reference');
+    };
+    const parseUnary = () => {
+      if (peek() === '+') { take(); return numeric(parseUnary()); }
+      if (peek() === '-') { take(); return -numeric(parseUnary()); }
+      return parsePrimary();
+    };
+    const parsePower = () => {
+      const left = parseUnary();
+      if (peek() === '^') {
+        take();
+        const value = numeric(left) ** numeric(parsePower());
+        if (!Number.isFinite(value)) throw new Error('Invalid arithmetic result');
+        return value;
+      }
+      return left;
+    };
+    const parseMultiply = () => {
+      let value = parsePower();
+      while (['*', '/', '%'].includes(peek())) {
+        const operator = take();
+        const right = numeric(parsePower());
+        if (operator === '*') value = numeric(value) * right;
+        else if (operator === '/') value = numeric(value) / right;
+        else value = numeric(value) % right;
+        if (!Number.isFinite(value)) throw new Error('Invalid arithmetic result');
+      }
+      return value;
+    };
+    const parseAdd = () => {
+      let value = parseMultiply();
+      while (peek() === '+' || peek() === '-') {
+        const operator = take();
+        const right = numeric(parseMultiply());
+        value = operator === '+' ? numeric(value) + right : numeric(value) - right;
+        if (!Number.isFinite(value)) throw new Error('Invalid arithmetic result');
+      }
+      return value;
+    };
+    const parseConcat = () => {
+      let value = parseAdd();
+      while (peek() === '&') { take(); value = String(value) + String(parseAdd()); }
+      return value;
+    };
+    const parseComparison = () => {
+      let value = parseConcat();
+      while (['=', '==', '!=', '<>', '<', '>', '<=', '>='].includes(peek())) {
+        const operator = take();
+        const right = parseConcat();
+        const bothNumeric = value !== '' && right !== '' && Number.isFinite(Number(value)) && Number.isFinite(Number(right));
+        const leftValue = bothNumeric ? Number(value) : String(value).toLowerCase();
+        const rightValue = bothNumeric ? Number(right) : String(right).toLowerCase();
+        if (operator === '=' || operator === '==') value = leftValue === rightValue;
+        else if (operator === '!=' || operator === '<>') value = leftValue !== rightValue;
+        else if (operator === '<') value = leftValue < rightValue;
+        else if (operator === '>') value = leftValue > rightValue;
+        else if (operator === '<=') value = leftValue <= rightValue;
+        else value = leftValue >= rightValue;
+      }
+      return value;
+    };
+
+    const result = parseComparison();
+    if (index !== tokens.length) throw new Error('Unexpected formula input');
+    return result;
   }
 
   getRangeValues(start, end) {
@@ -1055,6 +1147,60 @@ class CalcWeb {
       cellFormats: this.cellFormats,
       updatedAt: Date.now()
     }, null, 2);
+  }
+
+  loadDocumentObject(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        (data.type !== 'calc' && data.format !== 'SigmaOS.GridCraft')) return false;
+    let sheets = data.sheets;
+    if (!sheets && data.type === 'calc' && data.cells) sheets = { Sheet1: data.cells };
+    if (!sheets || typeof sheets !== 'object' || Array.isArray(sheets)) return false;
+    const entries = Object.entries(sheets);
+    if (entries.length === 0 || entries.length > 100) return false;
+
+    const normalizedSheets = {};
+    let totalCells = 0;
+    for (const [name, sourceCells] of entries) {
+      if (!/^[A-Za-z][A-Za-z0-9 _-]{0,30}$/.test(name) || !sourceCells ||
+          typeof sourceCells !== 'object' || Array.isArray(sourceCells)) return false;
+      const cells = {};
+      for (const [coord, cell] of Object.entries(sourceCells)) {
+        const parsed = this.parseCoord(coord.toUpperCase());
+        if (!parsed || parsed[0] < 1 || parsed[0] > 10000 || parsed[1] < 0 || parsed[1] > 1000) continue;
+        if (++totalCells > 100000) return false;
+        const rawValue = cell && typeof cell === 'object' ? (cell.raw ?? cell.value ?? '') : cell;
+        cells[coord.toUpperCase()] = { raw: String(rawValue).slice(0, 10000) };
+      }
+      normalizedSheets[name] = cells;
+    }
+
+    const activeSheet = Object.prototype.hasOwnProperty.call(normalizedSheets, data.activeSheet)
+      ? data.activeSheet : Object.keys(normalizedSheets)[0];
+    const cellFormats = {};
+    if (data.cellFormats && typeof data.cellFormats === 'object' && !Array.isArray(data.cellFormats)) {
+      for (const [coord, format] of Object.entries(data.cellFormats)) {
+        if (!this.parseCoord(coord.toUpperCase()) || !format || typeof format !== 'object') continue;
+        const safeFormat = {};
+        for (const key of ['bold', 'italic', 'underline']) {
+          if (typeof format[key] === 'boolean') safeFormat[key] = format[key];
+        }
+        for (const key of ['color', 'bg']) {
+          if (typeof format[key] === 'string' && /^#[\da-f]{3,8}$/i.test(format[key])) safeFormat[key] = format[key];
+        }
+        cellFormats[coord.toUpperCase()] = safeFormat;
+      }
+    }
+
+    this.sheets = normalizedSheets;
+    this.activeSheet = activeSheet;
+    this.cellFormats = cellFormats;
+    this.dataValidations = {};
+    this.title = typeof data.title === 'string' && data.title ? data.title.slice(0, 1000) : 'Untitled Spreadsheet';
+    this.docId = typeof data.id === 'string' && data.id ? data.id : `sheet_${Date.now()}`;
+    this.renderGrid();
+    this._renderSheetTabs();
+    this.recalculateAll();
+    return true;
   }
 
   toXLSXLike() {

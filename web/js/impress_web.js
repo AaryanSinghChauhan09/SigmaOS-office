@@ -80,12 +80,12 @@ class ImpressWeb {
 
     const render = () => {
       const s = this.slides[current];
-      const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
+      const bgStyle = this._backgroundStyle(s);
       overlay.innerHTML = `
-        <div class="fs-slide" style="${bgStyle}; color:${s.textColor || '#ffffff'};">
+        <div class="fs-slide" style="${bgStyle}; color:${this._slideColor(s.textColor, '#ffffff')};">
           <div style="position:absolute; top:20px; left:20px; background:#f59e0b; color:#111; padding:4px 10px; border-radius:4px; font-weight:bold; font-size:12px;">🎙️ REHEARSAL COACH</div>
           <h1>${this._esc(s.title)}</h1>
-          <div class="fs-body">${(s.content || '').replace(/\n/g, '<br>')}</div>
+          <div class="fs-body">${this._esc(this._slideContent(s)).replace(/\n/g, '<br>')}</div>
           <div class="fs-counter">Slide ${current + 1} / ${this.slides.length}</div>
         </div>
       `;
@@ -125,7 +125,7 @@ class ImpressWeb {
   // --- Slide background & theme (LibreOffice Impress Master Page-inspired) ---
   setSlideBackground(index, color) {
     if (!this.slides[index]) return;
-    this.slides[index].bg = color;
+    this.slides[index].bg = this._slideColor(color, '#1e3a5f');
     this.slides[index].gradient = null;
     this.renderActiveSlide();
     this.renderThumbnails();
@@ -134,6 +134,7 @@ class ImpressWeb {
 
   setSlideGradient(index, color1, color2) {
     if (!this.slides[index]) return;
+    if (!/^#[\da-f]{3,8}$/i.test(color1) || !/^#[\da-f]{3,8}$/i.test(color2)) return;
     this.slides[index].gradient = `linear-gradient(135deg, ${color1}, ${color2})`;
     this.slides[index].bg = null;
     this.renderActiveSlide();
@@ -143,7 +144,7 @@ class ImpressWeb {
 
   setSlideTextColor(index, color) {
     if (!this.slides[index]) return;
-    this.slides[index].textColor = color;
+    this.slides[index].textColor = this._slideColor(color, '#ffffff');
     this.renderActiveSlide();
     this.triggerAutoSave();
   }
@@ -178,13 +179,13 @@ class ImpressWeb {
     this.slides.forEach((s, idx) => {
       const item = document.createElement('div');
       item.className = `slide-thumb ${idx === this.activeSlideIdx ? 'active' : ''}`;
-      const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
-      const tc = s.textColor || '#ffffff';
+      const bgStyle = this._backgroundStyle(s);
+      const tc = this._slideColor(s.textColor, '#ffffff');
       item.innerHTML = `
         <span class="thumb-num">${idx + 1}</span>
         <div class="thumb-preview" style="${bgStyle};color:${tc};font-size:9px;padding:6px;overflow:hidden;">
           <div style="font-weight:700;margin-bottom:2px;">${this._esc(s.title || 'Untitled')}</div>
-          <div style="opacity:0.75;">${this._esc((s.content || '').slice(0, 50))}</div>
+          <div style="opacity:0.75;">${this._esc(this._slideContent(s).slice(0, 50))}</div>
         </div>`;
       item.onclick = () => {
         this.activeSlideIdx = idx;
@@ -198,14 +199,15 @@ class ImpressWeb {
   renderActiveSlide() {
     const s = this.slides[this.activeSlideIdx];
     if (!s) return;
-    const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
-    const tc = s.textColor || '#ffffff';
-    const extraEls = (s.elements || []).map(el => {
+    const bgStyle = this._backgroundStyle(s);
+    const tc = this._slideColor(s.textColor, '#ffffff');
+    const extraEls = (Array.isArray(s.elements) ? s.elements : []).map(el => {
       if (el.type === 'text') {
-        return `<div class="slide-extra-text" style="position:absolute;left:${el.x}px;top:${el.y}px;font-size:${el.fontSize}px;color:${tc};">${this._esc(el.text)}</div>`;
+        return `<div class="slide-extra-text" style="position:absolute;left:${this._safeNumber(el.x, 0, -10000, 10000)}px;top:${this._safeNumber(el.y, 0, -10000, 10000)}px;font-size:${this._safeNumber(el.fontSize, 18, 6, 144)}px;color:${tc};">${this._esc(el.text)}</div>`;
       }
       if (el.type === 'image') {
-        return `<img src="${el.src}" style="position:absolute;left:${el.x}px;top:${el.y}px;width:${el.width}px;height:${el.height}px;object-fit:contain;" alt="slide image">`;
+        if (!this._safeImageSource(el.src)) return '';
+        return `<img src="${el.src}" style="position:absolute;left:${this._safeNumber(el.x, 0, -10000, 10000)}px;top:${this._safeNumber(el.y, 0, -10000, 10000)}px;width:${this._safeNumber(el.width, 200, 1, 10000)}px;height:${this._safeNumber(el.height, 150, 1, 10000)}px;object-fit:contain;" alt="slide image">`;
       }
       return '';
     }).join('');
@@ -213,7 +215,7 @@ class ImpressWeb {
     this.stage.innerHTML = `
       <div class="slide-canvas" style="${bgStyle};color:${tc};position:relative;">
         <h1 class="slide-title" contenteditable="true" style="color:${tc};">${this._esc(s.title)}</h1>
-        <div class="slide-body" contenteditable="true" style="color:${tc};">${(s.content || '').replace(/\n/g, '<br>')}</div>
+        <div class="slide-body" contenteditable="true" style="color:${tc};">${this._esc(this._slideContent(s)).replace(/\n/g, '<br>')}</div>
         ${extraEls}
       </div>`;
 
@@ -323,8 +325,8 @@ class ImpressWeb {
 
     const render = () => {
       const s = this.slides[current];
-      const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
-      const tc = s.textColor || '#ffffff';
+      const bgStyle = this._backgroundStyle(s);
+      const tc = this._slideColor(s.textColor, '#ffffff');
       const slideDiv = document.createElement('div');
       slideDiv.className = 'fs-slide';
       slideDiv.style.cssText = `${bgStyle};color:${tc};`;
@@ -332,7 +334,7 @@ class ImpressWeb {
       const secs = String(elapsedSec % 60).padStart(2, '0');
       slideDiv.innerHTML = `
         <h1>${this._esc(s.title)}</h1>
-        <div class="fs-body">${(s.content || '').replace(/\n/g, '<br>')}</div>
+        <div class="fs-body">${this._esc(this._slideContent(s)).replace(/\n/g, '<br>')}</div>
         <div class="fs-timer" style="position:absolute;bottom:20px;left:20px;font-size:1.2vw;color:#a6adc8;font-family:monospace;">⏱ ${mins}:${secs}</div>
         <div class="fs-counter">${current + 1} / ${this.slides.length}</div>
         <div class="fs-notes" style="opacity:0.5;font-size:12px;margin-top:20px;">${this._esc(s.notes || '')}</div>`;
@@ -382,8 +384,8 @@ class ImpressWeb {
       const nextSlide = this.slides[current + 1];
       const mins = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
       const secs = String(elapsedSec % 60).padStart(2, '0');
-      const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
-      const nextBgStyle = nextSlide ? (nextSlide.gradient ? `background:${nextSlide.gradient}` : `background:${nextSlide.bg || '#1e3a5f'}`) : 'background:#11111b';
+      const bgStyle = this._backgroundStyle(s);
+      const nextBgStyle = nextSlide ? this._backgroundStyle(nextSlide) : 'background:#11111b';
 
       overlay.innerHTML = `
         <div class="presenter-header">
@@ -399,15 +401,15 @@ class ImpressWeb {
         <div class="presenter-body">
           <div class="presenter-main-view">
             <h4 style="color:var(--text-muted); margin-bottom:8px; font-size:12px;">CURRENT SLIDE (AUDIENCE VIEW)</h4>
-            <div class="presenter-slide-card" style="${bgStyle}; color:${s.textColor || '#ffffff'};">
+            <div class="presenter-slide-card" style="${bgStyle}; color:${this._slideColor(s.textColor, '#ffffff')};">
               <h2 style="font-size:2vw; margin-bottom:12px;">${this._esc(s.title)}</h2>
-              <div style="font-size:1.3vw; line-height:1.6;">${(s.content || '').replace(/\n/g, '<br>')}</div>
+              <div style="font-size:1.3vw; line-height:1.6;">${this._esc(this._slideContent(s)).replace(/\n/g, '<br>')}</div>
             </div>
           </div>
           <div class="presenter-side-column">
             <div class="presenter-next-preview">
               <h4 style="color:var(--text-muted); margin-bottom:8px; font-size:12px;">NEXT SLIDE</h4>
-              <div class="presenter-next-card" style="${nextBgStyle}; color:${nextSlide ? (nextSlide.textColor || '#ffffff') : '#666'};">
+              <div class="presenter-next-card" style="${nextBgStyle}; color:${nextSlide ? this._slideColor(nextSlide.textColor, '#ffffff') : '#666'};">
                 <div style="font-weight:600; font-size:13px;">${nextSlide ? this._esc(nextSlide.title) : '(End of Presentation)'}</div>
               </div>
             </div>
@@ -446,11 +448,11 @@ class ImpressWeb {
   // --- HTML export (Reveal.js-compatible) ---
   exportToHTML() {
     const slidesHtml = this.slides.map((s, i) => {
-      const bgStyle = s.gradient ? `background:${s.gradient}` : `background:${s.bg || '#1e3a5f'}`;
-      const tc = s.textColor || '#ffffff';
+      const bgStyle = this._backgroundStyle(s);
+      const tc = this._slideColor(s.textColor, '#ffffff');
       return `  <section class="slide" id="slide-${i+1}" style="${bgStyle};color:${tc};">
     <h1>${this._esc(s.title)}</h1>
-    <div>${(s.content || '').replace(/\n/g, '<br>')}</div>
+    <div>${this._esc(this._slideContent(s)).replace(/\n/g, '<br>')}</div>
   </section>`;
     }).join('\n');
 
@@ -490,6 +492,71 @@ show();
   }
 
   // --- Serialization ---
+  loadDocumentObject(data) {
+    if (!data || typeof data !== 'object' ||
+        (data.type !== 'impress' && data.format !== 'SigmaOS.DeckCraft') ||
+        !Array.isArray(data.slides) || data.slides.length === 0 || data.slides.length > 500) return false;
+
+    const slides = [];
+    for (const slide of data.slides) {
+      if (!slide || typeof slide !== 'object' || Array.isArray(slide)) return false;
+      const elements = [];
+      if (Array.isArray(slide.elements)) {
+        for (const element of slide.elements.slice(0, 500)) {
+          if (!element || typeof element !== 'object') continue;
+          if (element.type === 'text') {
+            elements.push({
+              type: 'text', text: String(element.text || '').slice(0, 20000),
+              x: this._safeNumber(element.x, 0, -10000, 10000),
+              y: this._safeNumber(element.y, 0, -10000, 10000),
+              fontSize: this._safeNumber(element.fontSize, 18, 6, 144)
+            });
+          } else if (element.type === 'image' && this._safeImageSource(element.src)) {
+            elements.push({
+              type: 'image', src: element.src,
+              x: this._safeNumber(element.x, 0, -10000, 10000),
+              y: this._safeNumber(element.y, 0, -10000, 10000),
+              width: this._safeNumber(element.width, 200, 1, 10000),
+              height: this._safeNumber(element.height, 150, 1, 10000)
+            });
+          }
+        }
+      }
+
+      const gradient = typeof slide.gradient === 'string' &&
+        /^linear-gradient\(\d{1,3}deg,\s*#[\da-f]{3,8},\s*#[\da-f]{3,8}\)$/i.test(slide.gradient)
+        ? slide.gradient : null;
+      const layouts = ['title', 'content', 'two-column', 'quote', 'stat', 'comparison'];
+      const transitions = ['fade', 'slide', 'zoom', 'none'];
+      slides.push({
+        title: String(slide.title || 'Untitled').slice(0, 1000),
+        content: String(slide.content || '').slice(0, 50000),
+        notes: String(slide.notes || '').slice(0, 20000),
+        bg: this._slideColor(slide.bg, '#1e3a5f'),
+        textColor: this._slideColor(slide.textColor, '#ffffff'),
+        gradient,
+        layout: layouts.includes(slide.layout) ? slide.layout : 'content',
+        transition: transitions.includes(slide.transition) ? slide.transition : 'fade',
+        elements,
+        animations: Array.isArray(slide.animations) ? slide.animations.slice(0, 100).map(animation => ({
+          id: String(animation?.id || '').slice(0, 100),
+          elementId: String(animation?.elementId || '').slice(0, 100),
+          animType: String(animation?.animType || '').slice(0, 100),
+          delay: this._safeNumber(animation?.delay, 0, 0, 60000)
+        })) : []
+      });
+    }
+
+    this.slides = slides;
+    this.title = typeof data.title === 'string' && data.title ? data.title.slice(0, 1000) : 'Untitled Presentation';
+    this.docId = typeof data.id === 'string' && data.id ? data.id : `deck_${Date.now()}`;
+    this.activeSlideIdx = 0;
+    this.renderThumbnails();
+    this.renderActiveSlide();
+    this.triggerAutoSave();
+    return true;
+  }
+
   toDeckCraftJSON() {
     return JSON.stringify({
       format: 'SigmaOS.DeckCraft',
@@ -502,6 +569,33 @@ show();
 
   _esc(str) {
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  _slideContent(slide) {
+    return typeof slide.content === 'string' ? slide.content : String(slide.content || '');
+  }
+
+  _slideColor(value, fallback) {
+    return typeof value === 'string' && /^#[\da-f]{3,8}$/i.test(value) ? value : fallback;
+  }
+
+  _backgroundStyle(slide) {
+    const gradient = slide.gradient;
+    if (typeof gradient === 'string' &&
+        /^linear-gradient\(\d{1,3}deg,\s*#[\da-f]{3,8},\s*#[\da-f]{3,8}\)$/i.test(gradient)) {
+      return `background:${gradient}`;
+    }
+    return `background:${this._slideColor(slide.bg, '#1e3a5f')}`;
+  }
+
+  _safeNumber(value, fallback, min, max) {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+  }
+
+  _safeImageSource(value) {
+    return typeof value === 'string' && value.length <= 8_000_000 &&
+      /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(value);
   }
 
   // --- Slide Animation Builder (PowerPoint / LibreOffice Impress Animation Pane inspired) ---

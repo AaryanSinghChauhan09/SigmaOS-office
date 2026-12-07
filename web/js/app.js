@@ -70,6 +70,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (tab.dataset.target === 'panel-storage') refreshDocumentList();
     });
   });
+  const requestedApp = new URLSearchParams(window.location.search).get('app');
+  const requestedPanels = {
+    writer: 'panel-writer', calc: 'panel-calc', impress: 'panel-impress',
+    draw: 'panel-draw', base: 'panel-base'
+  };
+  if (requestedPanels[requestedApp]) switchTab(requestedPanels[requestedApp]);
 
   // 6. Toast notifications (OnlyOffice-inspired)
   window.sigmaApp = {
@@ -315,23 +321,136 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.impressApp.setSlideBackground(window.impressApp.activeSlideIdx, e.target.value);
   });
 
-  // 11. Open file from disk (auto-detect by extension)
+  // 11. Open file from disk or from an operating-system PWA file launch.
+  async function openOfficeFile(sourceFile) {
+    if (!sourceFile || typeof sourceFile.name !== 'string') return false;
+    let content;
+    try {
+      content = typeof sourceFile.content === 'string' ? sourceFile.content : await sourceFile.text();
+    } catch (_) {
+      window.sigmaApp.showNotification('Could not read the selected file', 'info');
+      return false;
+    }
+    if (content.length > 25_000_000) {
+      window.sigmaApp.showNotification('File is too large to open in the offline editor', 'info');
+      return false;
+    }
+    const file = { name: sourceFile.name, content };
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.wcf')) {
+      let documentData;
+      try { documentData = JSON.parse(file.content); } catch (_) {
+        window.sigmaApp.showNotification('Invalid WordCraft file', 'info');
+        return;
+      }
+      if (!window.writerApp.loadDocumentObject(documentData)) {
+        window.sigmaApp.showNotification('Invalid WordCraft file', 'info');
+        return;
+      }
+      switchTab('panel-writer');
+    }
+    else if (name.endsWith('.md')) {
+      if (!window.writerApp.loadDocumentObject({ title: file.name, htmlContent: window.writerApp.markdownToHTML(file.content) })) {
+        window.sigmaApp.showNotification('Could not open Markdown file', 'info');
+        return;
+      }
+      switchTab('panel-writer');
+    }
+    else if (name.endsWith('.txt')) {
+      if (!window.writerApp.loadDocumentObject({ title: file.name, plainText: file.content })) {
+        window.sigmaApp.showNotification('Could not open text file', 'info');
+        return;
+      }
+      switchTab('panel-writer');
+    }
+    else if (name.endsWith('.html')) {
+      if (!window.writerApp.loadDocumentObject({ title: file.name, htmlContent: file.content })) {
+        window.sigmaApp.showNotification('Could not open HTML file', 'info');
+        return;
+      }
+      switchTab('panel-writer');
+    }
+    else if (name.endsWith('.csv'))  { window.calcApp.fromCSV(file.content); switchTab('panel-calc'); }
+    else if (name.endsWith('.gcf'))  {
+      let sheet;
+      try { sheet = JSON.parse(file.content); } catch (_) {
+        window.sigmaApp.showNotification('Invalid GridCraft file', 'info');
+        return;
+      }
+      if (!window.calcApp.loadDocumentObject(sheet)) {
+        window.sigmaApp.showNotification('Invalid GridCraft file', 'info');
+        return;
+      }
+      switchTab('panel-calc');
+    }
+    else if (name.endsWith('.dcf'))  {
+      let deck;
+      try { deck = JSON.parse(file.content); } catch (_) {
+        window.sigmaApp.showNotification('Invalid DeckCraft file', 'info');
+        return;
+      }
+      if (!window.impressApp.loadDocumentObject(deck)) {
+        window.sigmaApp.showNotification('Invalid DeckCraft file', 'info');
+        return;
+      }
+      switchTab('panel-impress');
+    }
+    else if (name.endsWith('.svg'))  {
+      if (!window.drawApp.loadSVG(file.content)) {
+        window.sigmaApp.showNotification('Invalid or unsupported SVG file', 'info');
+        return;
+      }
+      window.drawApp.title = file.name;
+      switchTab('panel-draw');
+    }
+    else if (name.endsWith('.vcf'))  {
+      if (!window.drawApp.fromVectorCraftJSON(file.content)) {
+        window.sigmaApp.showNotification('Invalid VectorCraft file', 'info');
+        return;
+      }
+      if (window.drawApp.title === 'Untitled Drawing') window.drawApp.title = file.name;
+      switchTab('panel-draw');
+    }
+    else if (name.endsWith('.dbcf')) {
+      if (!window.baseApp.loadDataCraftJSON(file.content)) {
+        window.sigmaApp.showNotification('Invalid DataCraft file', 'info');
+        return;
+      }
+      switchTab('panel-base');
+    }
+    else if (name.endsWith('.sql')) {
+      window.baseApp.sqlInputText = file.content;
+      window.baseApp.setViewMode('sql');
+      switchTab('panel-base');
+    }
+    else {
+      window.sigmaApp.showNotification('Unsupported file format', 'info');
+      return;
+    }
+    window.sigmaApp.showNotification('File opened: ' + file.name, 'success');
+    return true;
+  }
+
   document.getElementById('btn-open-file')?.addEventListener('click', async () => {
     const file = await window.storageEngine.pickAndOpenFile();
-    if (!file) return;
-    const name = file.name.toLowerCase();
-    if      (name.endsWith('.wcf'))  { const d = JSON.parse(file.content); window.writerApp.loadDocumentObject(d); switchTab('panel-writer'); }
-    else if (name.endsWith('.md') || name.endsWith('.txt') || name.endsWith('.html')) {
-                                      window.writerApp.loadDocumentObject({ title: file.name, htmlContent: file.content }); switchTab('panel-writer'); }
-    else if (name.endsWith('.csv'))  { window.calcApp.fromCSV(file.content); switchTab('panel-calc'); }
-    else if (name.endsWith('.gcf'))  { const d = JSON.parse(file.content); window.calcApp.sheets = d.sheets || { Sheet1: d.cells || {} }; window.calcApp.recalculateAll(); switchTab('panel-calc'); }
-    else if (name.endsWith('.dcf'))  { const d = JSON.parse(file.content); window.impressApp.slides = d.slides || []; window.impressApp.renderThumbnails(); window.impressApp.renderActiveSlide(); switchTab('panel-impress'); }
-    else if (name.endsWith('.svg'))  { window.drawApp.svg.innerHTML = file.content; window.drawApp._syncShapes(); switchTab('panel-draw'); }
-    else if (name.endsWith('.vcf'))  { window.drawApp.fromVectorCraftJSON(file.content); switchTab('panel-draw'); }
-    else if (name.endsWith('.dbcf') || name.endsWith('.sql')) { window.baseApp.loadDataCraftJSON(file.content); switchTab('panel-base'); }
-    else { window.writerApp.loadDocumentObject({ title: file.name, htmlContent: `<p>${file.content}</p>` }); switchTab('panel-writer'); }
-    window.sigmaApp.showNotification('File opened: ' + file.name, 'success');
+    if (file) await openOfficeFile(file);
   });
+
+  if ('launchQueue' in window && window.launchQueue?.setConsumer) {
+    window.launchQueue.setConsumer(async launchParams => {
+      const handles = launchParams.files || [];
+      if (handles.length === 0) return;
+      try {
+        const file = await handles[0].getFile();
+        await openOfficeFile(file);
+        if (handles.length > 1) {
+          window.sigmaApp.showNotification(`Opened ${file.name}; open additional files one at a time`, 'info');
+        }
+      } catch (_) {
+        window.sigmaApp.showNotification('Could not open the launched file', 'info');
+      }
+    });
+  }
 
   // Chart Generator Modal
   function showChartModal() {
@@ -496,28 +615,36 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function openDoc(doc) {
-    if (doc.type === 'writer')  { window.writerApp.loadDocumentObject(doc); switchTab('panel-writer'); }
+    if (doc.type === 'writer')  {
+      if (!window.writerApp.loadDocumentObject(doc)) {
+        window.sigmaApp.showNotification('Could not open document', 'info');
+        return;
+      }
+      switchTab('panel-writer');
+    }
     else if (doc.type === 'calc')   {
-      window.calcApp.sheets = doc.sheets || { Sheet1: doc.cells || {} };
-      window.calcApp.title  = doc.title || 'Spreadsheet';
-      window.calcApp.activeSheet = doc.activeSheet || 'Sheet1';
-      window.calcApp.renderGrid();
-      window.calcApp._renderSheetTabs();
-      window.calcApp.recalculateAll();
+      if (!window.calcApp.loadDocumentObject(doc)) {
+        window.sigmaApp.showNotification('Could not open spreadsheet', 'info');
+        return;
+      }
       switchTab('panel-calc');
     } else if (doc.type === 'impress') {
-      window.impressApp.slides = doc.slides || [];
-      window.impressApp.title  = doc.title || 'Presentation';
-      window.impressApp.activeSlideIdx = 0;
-      window.impressApp.renderThumbnails();
-      window.impressApp.renderActiveSlide();
+      if (!window.impressApp.loadDocumentObject(doc)) {
+        window.sigmaApp.showNotification('Could not open presentation', 'info');
+        return;
+      }
       switchTab('panel-impress');
     } else if (doc.type === 'draw') {
-      if (doc.svgContent) window.drawApp.svg.innerHTML = doc.svgContent;
-      window.drawApp._syncShapes();
+      if (!window.drawApp.loadDocumentObject(doc)) {
+        window.sigmaApp.showNotification('Could not open drawing', 'info');
+        return;
+      }
       switchTab('panel-draw');
     } else if (doc.type === 'base') {
-      window.baseApp.loadDataCraftJSON(doc);
+      if (!window.baseApp.loadDataCraftJSON(doc)) {
+        window.sigmaApp.showNotification('Could not open database', 'info');
+        return;
+      }
       switchTab('panel-base');
     }
     window.sigmaApp.showNotification('Opened: ' + (doc.title || 'Untitled'), 'success');

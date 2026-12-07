@@ -204,14 +204,61 @@ class BaseWeb {
   loadDataCraftJSON(jsonStr) {
     try {
       const data = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      if (data.tables) {
-        this.tables = data.tables;
-        this.activeTable = data.activeTable || Object.keys(data.tables)[0];
-        this.title = data.title || this.title;
-        this.render();
+      if (!data || typeof data !== 'object' || Array.isArray(data) ||
+          (data.type !== 'base' && data.format !== 'SigmaOS.DataCraft') ||
+          !data.tables || typeof data.tables !== 'object' || Array.isArray(data.tables)) return false;
+
+      const tableEntries = Object.entries(data.tables);
+      if (tableEntries.length === 0 || tableEntries.length > 100) return false;
+      const safeTables = {};
+      const allowedTypes = new Set(['INTEGER', 'REAL', 'TEXT', 'BOOLEAN', 'DATE']);
+      for (const [tableName, source] of tableEntries) {
+        if (!/^[a-z][a-z0-9_]{0,63}$/.test(tableName) || !source || typeof source !== 'object' ||
+            !Array.isArray(source.columns) || source.columns.length === 0 || source.columns.length > 250 ||
+            !Array.isArray(source.rows) || source.rows.length > 5000) return false;
+        const columnNames = new Set();
+        const columns = [];
+        for (const column of source.columns) {
+          if (!column || typeof column !== 'object' || typeof column.name !== 'string' ||
+              !/^[a-z][a-z0-9_]{0,63}$/.test(column.name) || columnNames.has(column.name)) return false;
+          columnNames.add(column.name);
+          const type = typeof column.type === 'string' ? column.type.toUpperCase() : 'TEXT';
+          columns.push({
+            name: column.name,
+            type: allowedTypes.has(type) ? type : 'TEXT',
+            primaryKey: Boolean(column.primaryKey)
+          });
+        }
+        const rows = source.rows.map(sourceRow => {
+          if (!sourceRow || typeof sourceRow !== 'object' || Array.isArray(sourceRow)) return null;
+          const row = {};
+          for (const column of columns) {
+            const value = sourceRow[column.name];
+            if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
+              row[column.name] = typeof value === 'string' ? value.slice(0, 100000) : value;
+            } else if (value === undefined) {
+              row[column.name] = '';
+            } else {
+              row[column.name] = JSON.stringify(value).slice(0, 100000);
+            }
+          }
+          return row;
+        });
+        if (rows.includes(null)) return false;
+        safeTables[tableName] = { name: tableName, columns, rows };
       }
+
+      this.tables = safeTables;
+      this.activeTable = Object.prototype.hasOwnProperty.call(safeTables, data.activeTable)
+        ? data.activeTable : Object.keys(safeTables)[0];
+      this.title = typeof data.title === 'string' && data.title ? data.title.slice(0, 1000) : 'Untitled Database';
+      this.docId = typeof data.id === 'string' && data.id ? data.id : `db_${Date.now()}`;
+      this.render();
+      this.triggerAutoSave();
+      return true;
     } catch (e) {
       console.error('DataCraft parse error:', e);
+      return false;
     }
   }
 
@@ -952,7 +999,9 @@ class BaseWeb {
     return String(str === null || str === undefined ? '' : str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 }
 

@@ -35,19 +35,18 @@
   "file_handlers": [
     {
       "action": "./index.html?app=writer",
-      "name": "WordCraft & Office Documents",
+      "name": "WordCraft Documents",
       "accept": {
-        "application/vnd.oasis.opendocument.text": [".odt"],
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
-        "application/json": [".wcf"]
+        "application/json": [".wcf"],
+        "text/html": [".html"],
+        "text/markdown": [".md"],
+        "text/plain": [".txt"]
       }
     },
     {
       "action": "./index.html?app=calc",
       "name": "GridCraft & Spreadsheets",
       "accept": {
-        "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
         "text/csv": [".csv"],
         "application/json": [".gcf"]
       }
@@ -56,8 +55,6 @@
       "action": "./index.html?app=impress",
       "name": "DeckCraft & Presentations",
       "accept": {
-        "application/vnd.oasis.opendocument.presentation": [".odp"],
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
         "application/json": [".dcf"]
       }
     },
@@ -67,6 +64,14 @@
       "accept": {
         "application/sql": [".sql"],
         "application/json": [".dbcf"]
+      }
+    },
+    {
+      "action": "./index.html?app=draw",
+      "name": "VectorCraft Drawings",
+      "accept": {
+        "image/svg+xml": [".svg"],
+        "application/json": [".vcf"]
       }
     }
   ]
