@@ -11,7 +11,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 2 source file(s), ~475 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** Office suite CLI: backend routing, file-kind detection, recents, JSON persistence (34 hours ago)
+- **Last commit:** docs: add AI-AGENT-STATUS.md (generated component status + agent rules) (3 hours ago)
 - **Working tree:** clean
 
 ## Connection status
