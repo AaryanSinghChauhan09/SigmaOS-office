@@ -11,7 +11,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 2 source file(s), ~475 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** Office suite CLI: backend routing, file-kind detection, recents, JSON persistence (2026-12-07)
+- **Last commit:** chore: track contract files (CHANGELOG/SECURITY/wiki staging) (2026-12-14)
 - **Working tree:** clean
 
 ## Connection status
