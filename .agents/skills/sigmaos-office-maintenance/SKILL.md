@@ -1,6 +1,6 @@
 ---
 name: sigmaos-office-maintenance
-description: Maintain SigmaOS-office (system): Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks
+description: "Maintain SigmaOS-office (system): Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks"
 ---
 
 # SigmaOS-office Maintenance & Parity Skill
