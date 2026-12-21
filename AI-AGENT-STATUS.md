@@ -8,7 +8,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-office
 - **Description:** Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks
-- **Implementation:** Rust crate — 2 source file(s), ~475 LOC
+- **Implementation:** Rust — 3 source file(s), ~644 LOC + 1 shell script(s), ~77 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
 - **Last commit:** docs(wiki): remove stray .bak migration artifacts (2026-12-20)
