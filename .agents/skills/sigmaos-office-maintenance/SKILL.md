@@ -26,7 +26,7 @@ Use this skill whenever modifying `SigmaOS-office` code, tests, manifests, or do
 ## 2. Current Status
 
 - **Working State:** Implemented — see STATUS.md
-- **Maturity:** See STATUS.md
+- **Maturity:** Implemented
 - **Test Evidence:** 16 cargo #[test] cases; see STATUS.md for verification evidence
 - **Next Milestone:** See STATUS.md §1 and wiki REMAINING_WORK.md backlog
 - **CI Workflows:** see .github/workflows/
