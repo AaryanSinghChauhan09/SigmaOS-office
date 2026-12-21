@@ -4,7 +4,7 @@ Offline-first productivity workspace with documents, spreadsheets, presentations
 
 ## Overview
 
-`SigmaOS-office` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-office` — Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
