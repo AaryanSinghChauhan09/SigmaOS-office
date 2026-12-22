@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 authors = ["SigmaOS Team"]
 license = "GPL-3.0-or-later"
-description = "SigmaOS office component with sophisticated implementation"
+description = "Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
