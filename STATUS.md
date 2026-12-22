@@ -16,7 +16,7 @@
 ## Contract
 
 - Provides: none declared
-- Depends on: none declared
+- Depends on: SigmaOS-system
 - Interconnect hook: `tools-sigmaos.sh`
 
 ## Connection status
