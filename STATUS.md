@@ -21,6 +21,7 @@
 
 ## Connection status
 
+- **Consolidation / Suite Status:** Canonical suite `office` (`SigmaOS-office`)
 - Part of the SigmaOS multi-repository component ecosystem; single `main` branch per repository.
 - Cross-component wiring is declared in `COMPONENT.toml` ([contract] provides/depends_on) and exercised through `tools-sigmaos.sh`.
 - Gaps and next milestones are tracked in `COMPONENT.toml` ([maturity]) and the project wiki.
