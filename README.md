@@ -24,6 +24,12 @@ cargo test
 
 Part of the SigmaOS component ecosystem.
 
+## What's next
+
+- Declared next milestone: Interoperable workspace exchange and optional multi-device synchronization
+- Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
 ## See Also
 
 - [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS) — fleet connector & registry
