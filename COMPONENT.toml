@@ -1,6 +1,7 @@
 [component]
 name = "SigmaOS-office"
 description = "Offline-first productivity workspace with documents, spreadsheets, presentations, drawing, databases, CRM, calendar, and tasks"
+language = "rust"
 license = "GPL-3.0-or-later"
 version = "0.1.0"
 tier = 5
